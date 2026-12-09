@@ -116,7 +116,7 @@ Signals combine as independent probabilities into a 0–100 junk score.
 
 ## 🤝 Contributing
 
-Contributions are welcome! Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat(scan): ...`, `fix(report): ...`); CI lints both.
+Contributions are welcome! Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat(scan): ...`, `fix(report): ...`); CI lints PR titles.
 
 ### Development Setup
 
