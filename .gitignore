@@ -1,0 +1,20 @@
+**/bin/
+**/obj/
+/artifacts/
+/nupkg/
+/.vs/
+/.idea/
+/TestResults/
+*.user
+*.suo
+*.log
+.env
+.env.*
+
+# Default scan output (reports contain paths and thumbnails of your own photos)
+mediasweep-report/
+
+# Signing keys are never source or release artifacts.
+*.pfx
+*.p12
+*.key

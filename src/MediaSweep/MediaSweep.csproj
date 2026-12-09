@@ -1,0 +1,37 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>mediasweep</AssemblyName>
+    <RootNamespace>MediaSweep</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <Version>0.1.0</Version>
+
+    <!-- Packs as a dotnet tool: `dotnet tool install -g CodingWithCalvin.MediaSweep` -->
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>mediasweep</ToolCommandName>
+    <PackageId>CodingWithCalvin.MediaSweep</PackageId>
+    <Authors>Calvin A. Allen</Authors>
+    <Company>Coding With Calvin</Company>
+    <Description>Finds duplicate and junk photos/videos (blurry, black, pocket and floor shots), lets you review them in an HTML report, and quarantines what you pick. Never deletes anything.</Description>
+    <PackageTags>photos;videos;duplicates;dedupe;blur-detection;perceptual-hash;dotnet-tool</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/CodingWithCalvin/MediaSweep</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/CodingWithCalvin/MediaSweep</RepositoryUrl>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.1.2" />
+    <PackageReference Include="System.CommandLine" Version="3.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Report\report.html" LogicalName="report.html" />
+  </ItemGroup>
+
+</Project>
