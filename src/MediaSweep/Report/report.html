@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MediaSweep report</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f6f8; --card: #ffffff; --fg: #1c2230; --muted: #687083; --line: #e2e5ea;
+    --accent: #2563eb; --keep: #15803d; --drop: #dc2626; --warn: #b45309; --chip: #eef1f5; --thumb: #e9ecf1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101318; --card: #191d24; --fg: #e5e8ee; --muted: #98a1b0; --line: #2a303a;
+      --accent: #60a5fa; --keep: #4ade80; --drop: #f87171; --warn: #fbbf24; --chip: #242a33; --thumb: #0b0d10;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); padding-bottom: 72px; }
+  header { padding: 20px 24px 8px; }
+  h1 { margin: 0 0 2px; font-size: 22px; }
+  .sub { color: var(--muted); font-size: 13px; word-break: break-all; }
+  .stats { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 4px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; min-width: 130px; }
+  .stat b { display: block; font-size: 20px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  nav { display: flex; gap: 4px; padding: 0 24px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 5; }
+  nav button { background: none; border: none; border-bottom: 2px solid transparent; padding: 12px 14px; font: inherit; color: var(--muted); cursor: pointer; }
+  nav button.active { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+  nav button .n { background: var(--chip); border-radius: 999px; padding: 1px 8px; margin-left: 6px; font-size: 12px; }
+  main { padding: 16px 24px; }
+  .intro { color: var(--muted); max-width: 900px; margin: 0 0 12px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 16px; }
+  button.btn { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
+  button.btn:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .group { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 14px; }
+  .ghead { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
+  .ghead b { color: var(--fg); }
+  .ghead .warn { color: var(--warn); font-weight: 600; }
+  .ghead .spacer { flex: 1; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .tile { border: 2px solid var(--line); border-radius: 10px; padding: 6px; background: var(--card); min-width: 0; }
+  .tile.keep { border-color: var(--keep); }
+  .tile.picked { border-color: var(--drop); }
+  .tile.picked .thumb img { opacity: .55; }
+  .thumb { position: relative; height: 150px; background: var(--thumb); border-radius: 6px; display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: zoom-in; }
+  .thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .nothumb { color: var(--muted); font-size: 12px; }
+  .badge { position: absolute; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; background: rgba(0,0,0,.7); color: #fff; }
+  .badge.tl { left: 6px; top: 6px; }
+  .badge.tr { right: 6px; top: 6px; }
+  .badge.keepb { left: 6px; bottom: 6px; background: var(--keep); color: #fff; }
+  .badge.score { right: 6px; bottom: 6px; background: var(--drop); }
+  .badge.live { right: 6px; top: 6px; background: #7c3aed; }
+  .pick { display: flex; align-items: center; gap: 6px; margin: 6px 0 2px; font-size: 13px; cursor: pointer; user-select: none; }
+  .tile.picked .pick { color: var(--drop); font-weight: 600; }
+  .name { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .reasons { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { background: var(--chip); border-radius: 999px; padding: 1px 8px; font-size: 11px; }
+  .more { display: block; margin: 8px auto 24px; }
+  .empty { color: var(--muted); padding: 40px; text-align: center; }
+  table { border-collapse: collapse; width: 100%; background: var(--card); }
+  td, th { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: top; word-break: break-all; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line); padding: 12px 24px; display: flex; align-items: center; gap: 12px; z-index: 10; }
+  .bar .spacer { flex: 1; }
+  .bar .count b { color: var(--drop); }
+  input[type=range] { width: 200px; vertical-align: middle; }
+  select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--fg); }
+  dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--fg); max-width: 760px; width: 92vw; }
+  dialog::backdrop { background: rgba(0,0,0,.5); }
+  pre { background: var(--chip); padding: 10px 12px; border-radius: 8px; white-space: pre-wrap; word-break: break-all; font-size: 12.5px; }
+  #lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.88); z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; color: #fff; }
+  #lightbox[hidden] { display: none; }
+  #lightbox .media { max-width: 94vw; max-height: 80vh; object-fit: contain; }
+  #lightbox .cap { margin-top: 12px; font-size: 13px; text-align: center; max-width: 94vw; word-break: break-all; }
+  #lightbox a { color: #93c5fd; }
+</style>
+</head>
+<body>
+<header>
+  <h1>MediaSweep</h1>
+  <div class="sub" id="sub"></div>
+  <div class="stats" id="stats"></div>
+</header>
+<nav id="tabs"></nav>
+<main id="view"></main>
+
+<div class="bar">
+  <div class="count" id="count"></div>
+  <div class="spacer"></div>
+  <button class="btn" id="clearAll">Clear selection</button>
+  <button class="btn primary" id="export">Export selection…</button>
+</div>
+
+<dialog id="exportDlg">
+  <h3 style="margin-top:0">Selection exported</h3>
+  <div id="exportWarn"></div>
+  <p><code>mediasweep-selection.txt</code> was saved to your Downloads folder. To move those files into a quarantine folder (nothing gets deleted, and it's reversible), run:</p>
+  <pre id="cmd"></pre>
+  <p class="sub">Add <code>--dry-run</code> first to preview. If your browser renamed the download (for example <code>mediasweep-selection (1).txt</code>), adjust the path.</p>
+  <div style="display:flex; gap:8px; justify-content:flex-end">
+    <button class="btn" id="copyPaths">Copy file paths instead</button>
+    <button class="btn" id="copyCmd">Copy command</button>
+    <button class="btn primary" id="closeDlg">Close</button>
+  </div>
+</dialog>
+
+<div id="lightbox" hidden></div>
+
+<script id="data" type="application/json">__MEDIASWEEP_DATA__</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById('data').textContent);
+const F = D.files;
+const byPath = new Map(F.map(f => [f.path, f]));
+const STORE = 'mediasweep:' + D.generated + ':' + D.roots.join('|');
+const NEAR = D.settings.nearIdentical, NEAR_COLOR = D.settings.nearIdenticalColor;
+// Same picture, just re-saved/resized: safe to pre-select. Same composition but recoloured = an edit; let the user decide.
+const isNear = it => it.dist != null && it.dist <= NEAR && (it.color ?? 0) <= NEAR_COLOR;
+
+// ---------- helpers ----------
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'dataset') Object.assign(e.dataset, v);
+    else if (k === 'checked') e.checked = true;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : String(c));
+  return e;
+}
+const fmtBytes = b => b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + ' GB' : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB';
+const fmtDur = s => { s = Math.round(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const distLabel = it => isNear(it) ? (it.dist === 0 && it.color < 1 ? 'identical' : 'near-identical') : it.dist <= NEAR ? 'edited colours' : 'similar · ' + it.dist;
+const plural = (n, w) => n.toLocaleString() + ' ' + w + (n === 1 ? '' : 's');
+
+// ---------- selection (stored as paths so it survives reloads) ----------
+let sel;
+try { sel = new Set(JSON.parse(localStorage.getItem(STORE))); } catch { sel = null; }
+if (!sel || !localStorage.getItem(STORE)) sel = new Set(defaultSelection());
+function defaultSelection() {
+  const s = [];
+  for (const g of D.exact) for (const it of g.items) if (it.id !== g.keep) s.push(F[it.id].path);
+  for (const g of [...D.similar, ...D.videos]) for (const it of g.items) if (it.id !== g.keep && isNear(it)) s.push(F[it.id].path);
+  return s;
+}
+function persist() { try { localStorage.setItem(STORE, JSON.stringify([...sel])); } catch { /* storage full or disabled */ } }
+function setPicked(path, on) {
+  on ? sel.add(path) : sel.delete(path);
+  for (const t of document.querySelectorAll('.tile')) {
+    if (t.dataset.path !== path) continue;
+    t.classList.toggle('picked', on);
+    t.querySelector('input').checked = on;
+  }
+}
+function changed() { persist(); updateBar(); refreshGroupWarnings(); }
+
+// ---------- header ----------
+const junkAt = t => D.junk.filter(id => F[id].junk * 100 >= t).length;
+document.getElementById('sub').textContent = 'Scanned ' + D.roots.join(', ') + ' · ' + D.generated;
+const statsEl = document.getElementById('stats');
+const stat = (v, l) => statsEl.append(el('div', { class: 'stat' }, el('b', { text: v }), el('span', { text: l })));
+stat(D.stats.photos.toLocaleString(), 'photos');
+stat(D.stats.videos.toLocaleString(), 'videos');
+stat(fmtBytes(D.stats.bytes), 'total size');
+stat(fmtBytes(D.stats.wasted), 'in exact duplicates');
+stat(junkAt(D.settings.junkThreshold).toLocaleString(), 'likely junk (score ≥ ' + D.settings.junkThreshold + ')');
+if (D.stats.skippedCloudOnly) stat(D.stats.skippedCloudOnly.toLocaleString(), 'cloud-only files skipped');
+
+// ---------- tabs ----------
+const TABS = [
+  { key: 'exact', label: 'Exact duplicates', n: () => D.exact.length, render: renderExact },
+  { key: 'similar', label: 'Similar photos', n: () => D.similar.length, render: v => renderSimilar(v, D.similar, 'similar') },
+  ...(D.stats.videosAnalyzed ? [{ key: 'videos', label: 'Similar videos', n: () => D.videos.length, render: v => renderSimilar(v, D.videos, 'videos') }] : []),
+  { key: 'junk', label: 'Likely junk', n: () => junkAt(D.settings.junkThreshold), render: renderJunk },
+  ...(D.errors.length ? [{ key: 'errors', label: 'Unreadable', n: () => D.errors.length, render: renderErrors }] : []),
+];
+const state = { tab: TABS.find(t => t.n() > 0)?.key || 'exact', shown: {}, minJunk: D.settings.junkThreshold, junkKind: 'all' };
+const tabsEl = document.getElementById('tabs');
+function renderTabs() {
+  tabsEl.replaceChildren(...TABS.map(t => el('button', {
+    class: t.key === state.tab ? 'active' : '', onclick: () => { state.tab = t.key; render(); window.scrollTo(0, 0); },
+  }, t.label, el('span', { class: 'n', text: t.n().toLocaleString() }))));
+}
+const view = document.getElementById('view');
+let renderedGroups = [];
+function render() {
+  renderTabs();
+  renderedGroups = [];
+  view.replaceChildren();
+  TABS.find(t => t.key === state.tab).render(view);
+  updateBar();
+  refreshGroupWarnings();
+}
+function shown(key, page) { return state.shown[key] ?? (state.shown[key] = page); }
+function moreButton(v, key, total, page) {
+  const n = shown(key, page);
+  if (total > n) v.append(el('button', { class: 'btn more', text: 'Show more (' + (total - n).toLocaleString() + ' left)', onclick: () => { state.shown[key] = n + page; render(); } }));
+}
+function bulk(paths, on) { for (const p of paths) on ? sel.add(p) : sel.delete(p); changed(); render(); }
+
+// ---------- tiles ----------
+function tile(id, o = {}) {
+  const f = F[id];
+  const picked = sel.has(f.path);
+  return el('div', { class: 'tile' + (picked ? ' picked' : '') + (o.keep ? ' keep' : ''), dataset: { path: f.path } },
+    el('div', { class: 'thumb', title: 'Click to enlarge', onclick: () => openLightbox(id) },
+      f.thumb ? el('img', { src: f.thumb, loading: 'lazy', alt: '' }) : el('div', { class: 'nothumb', text: 'no preview' }),
+      f.kind === 'video' ? el('span', { class: 'badge tl', text: '▶ ' + fmtDur(f.dur) }) : null,
+      o.keep ? el('span', { class: 'badge keepb', text: '★ keep' }) : null,
+      o.member?.dist != null && !o.keep ? el('span', { class: 'badge tr', text: distLabel(o.member) }) : (f.live ? el('span', { class: 'badge live', text: 'LIVE' }) : null),
+      o.junk ? el('span', { class: 'badge score', text: 'junk ' + Math.round(f.junk * 100) }) : null),
+    el('label', { class: 'pick' },
+      el('input', { type: 'checkbox', checked: picked, onchange: e => { setPicked(f.path, e.target.checked); changed(); } }),
+      'remove'),
+    el('div', { class: 'name', title: f.path, text: f.name }),
+    el('div', { class: 'meta', title: f.dir, text: f.dir }),
+    el('div', { class: 'meta', text: (f.w ? f.w + '×' + f.h + ' · ' : '') + fmtBytes(f.size) }),
+    el('div', { class: 'meta', text: f.taken + (f.sharp != null ? ' · sharp ' + Math.round(f.sharp) : '') }),
+    o.junk && f.reasons?.length ? el('div', { class: 'reasons' }, f.reasons.map(r => el('span', { class: 'chip', text: r }))) : null);
+}
+
+function groupCard(g, headParts) {
+  const warn = el('span', { class: 'warn' });
+  const card = el('div', { class: 'group' },
+    el('div', { class: 'ghead' }, ...headParts, warn, el('span', { class: 'spacer' }),
+      el('button', { class: 'btn', text: 'Keep ★ only', onclick: () => { sel.delete(F[g.keep].path); bulk(g.items.map(i => F[i.id].path).filter(p => p !== F[g.keep].path), true); } }),
+      el('button', { class: 'btn', text: 'Keep all', onclick: () => bulk(g.items.map(i => F[i.id].path), false) })),
+    el('div', { class: 'tiles' }, g.items.map(i => tile(i.id, { keep: i.id === g.keep, member: i }))));
+  renderedGroups.push({ warn, paths: g.items.map(i => F[i.id].path) });
+  return card;
+}
+function refreshGroupWarnings() {
+  for (const g of renderedGroups) g.warn.textContent = g.paths.every(p => sel.has(p)) ? '⚠ every copy is selected' : '';
+}
+
+// ---------- views ----------
+function renderExact(v) {
+  v.append(el('p', { class: 'intro', text: 'Byte-for-byte identical files. ★ marks the copy we suggest keeping (shortest path, not named like a copy). The other copies are pre-selected for removal.' }));
+  if (!D.exact.length) return v.append(el('div', { class: 'empty', text: 'No exact duplicates found.' }));
+  const extra = D.exact.flatMap(g => g.items.filter(i => i.id !== g.keep).map(i => F[i.id].path));
+  v.append(el('div', { class: 'toolbar' },
+    el('button', { class: 'btn', text: 'Select every extra copy', onclick: () => bulk(extra, true) }),
+    el('button', { class: 'btn', text: 'Clear this tab', onclick: () => bulk(D.exact.flatMap(g => g.items.map(i => F[i.id].path)), false) })));
+  const n = shown('exact', 50);
+  for (const g of D.exact.slice(0, n)) {
+    v.append(groupCard(g, [el('b', { text: plural(g.items.length, 'copy').replace('copys', 'copies') }), fmtBytes(g.wasted) + ' reclaimable']));
+  }
+  moreButton(v, 'exact', D.exact.length, 50);
+}
+
+function renderSimilar(v, groups, key) {
+  const what = key === 'videos' ? 'videos' : 'photos';
+  v.append(el('p', { class: 'intro', text: 'Visually matching ' + what + ': resized or re-saved copies, edits, and burst shots. ★ marks the best one (resolution, then sharpness). Identical and near-identical copies are pre-selected; merely similar shots are left for you to decide.' }));
+  if (!groups.length) return v.append(el('div', { class: 'empty', text: 'No similar ' + what + ' found.' }));
+  const all = groups.flatMap(g => g.items.map(i => ({ g, i })));
+  v.append(el('div', { class: 'toolbar' },
+    el('button', { class: 'btn', text: 'Select near-identical only', onclick: () => { bulk(all.map(x => F[x.i.id].path), false); bulk(all.filter(x => x.i.id !== x.g.keep && isNear(x.i)).map(x => F[x.i.id].path), true); } }),
+    el('button', { class: 'btn', text: 'Select everything except ★', onclick: () => bulk(all.filter(x => x.i.id !== x.g.keep).map(x => F[x.i.id].path), true) }),
+    el('button', { class: 'btn', text: 'Clear this tab', onclick: () => bulk(all.map(x => F[x.i.id].path), false) })));
+  const n = shown(key, 50);
+  for (const g of groups.slice(0, n)) v.append(groupCard(g, [el('b', { text: plural(g.items.length, what.slice(0, -1)) })]));
+  moreButton(v, key, groups.length, 50);
+}
+
+function renderJunk(v) {
+  v.append(el('p', { class: 'intro', text: 'Photos and videos that look accidental or unusable: black or blank frames, heavy blur, featureless close-ups of floors, walls or ceilings, pocket videos and very short clips. The score combines those signals. Nothing here is pre-selected; review, then select.' }));
+  const items = D.junk.filter(id => F[id].junk * 100 >= state.minJunk && (state.junkKind === 'all' || F[id].kind === state.junkKind));
+  const label = el('b', { text: String(state.minJunk) });
+  const slider = el('input', { type: 'range', min: 35, max: 100, value: state.minJunk });
+  slider.addEventListener('input', () => { label.textContent = slider.value; });
+  slider.addEventListener('change', () => { state.minJunk = +slider.value; state.shown.junk = undefined; render(); });
+  const kind = el('select', { onchange: e => { state.junkKind = e.target.value; state.shown.junk = undefined; render(); } },
+    ['all', 'image', 'video'].map(k => el('option', { value: k, selected: k === state.junkKind, text: { all: 'Photos & videos', image: 'Photos only', video: 'Videos only' }[k] })));
+  v.append(el('div', { class: 'toolbar' }, 'Minimum score ', slider, label, kind,
+    el('span', { class: 'sub', text: plural(items.length, 'match') .replace('matchs', 'matches') }),
+    el('button', { class: 'btn', text: 'Select all ' + items.length.toLocaleString() + ' shown', onclick: () => bulk(items.map(id => F[id].path), true) }),
+    el('button', { class: 'btn', text: 'Unselect these', onclick: () => bulk(items.map(id => F[id].path), false) })));
+  if (!items.length) return v.append(el('div', { class: 'empty', text: 'Nothing at this score. Try lowering the minimum.' }));
+  const n = shown('junk', 200);
+  v.append(el('div', { class: 'tiles' }, items.slice(0, n).map(id => tile(id, { junk: true }))));
+  moreButton(v, 'junk', items.length, 200);
+}
+
+function renderErrors(v) {
+  v.append(el('p', { class: 'intro', text: 'These files could not be read. They may be corrupt, truncated, or in a format ImageMagick/ffmpeg cannot decode. They are not selectable here.' }));
+  v.append(el('table', {}, el('tr', {}, el('th', { text: 'File' }), el('th', { text: 'Problem' })),
+    D.errors.map(e => el('tr', {}, el('td', { text: e.path }), el('td', { text: e.error })))));
+}
+
+// ---------- bottom bar / export ----------
+function selectedBytes() { let b = 0; for (const p of sel) b += byPath.get(p)?.size || 0; return b; }
+function updateBar() {
+  const c = document.getElementById('count');
+  c.replaceChildren(el('b', { text: sel.size.toLocaleString() }), ' selected for removal · ' + fmtBytes(selectedBytes()));
+}
+document.getElementById('clearAll').onclick = () => { if (confirm('Clear the whole selection (all tabs)?')) bulk([...sel], false); };
+
+function suggestQuarantine() {
+  const r = D.roots[0] || '';
+  const m = r.match(/^[A-Za-z]:\\/);
+  return m ? m[0] + 'MediaSweep-Quarantine' : r.replace(/[\\/]+$/, '') + '\\_MediaSweep-Quarantine';
+}
+function selectionLines() {
+  const paths = [...sel];
+  const companions = [];
+  for (const p of paths) { const c = byPath.get(p)?.companion; if (c && !sel.has(c)) companions.push(c); }
+  const lines = ['# MediaSweep selection, report generated ' + D.generated, ...paths];
+  if (companions.length) lines.push('# Live Photo motion clips belonging to the photos above', ...companions);
+  return lines;
+}
+document.getElementById('export').onclick = () => {
+  if (!sel.size) { alert('Nothing is selected.'); return; }
+  const blob = new Blob([selectionLines().join('\r\n') + '\r\n'], { type: 'text/plain' });
+  const a = el('a', { href: URL.createObjectURL(blob), download: 'mediasweep-selection.txt' });
+  document.body.append(a); a.click(); a.remove();
+  const allGone = [...D.exact, ...D.similar, ...D.videos].filter(g => g.items.every(i => sel.has(F[i.id].path))).length;
+  document.getElementById('exportWarn').replaceChildren(allGone
+    ? el('p', { style: 'color:var(--warn);font-weight:600', text: '⚠ ' + plural(allGone, 'duplicate set') + ' have every copy selected. Those pictures would be removed entirely.' })
+    : '');
+  document.getElementById('cmd').textContent =
+    'mediasweep quarantine "$env:USERPROFILE\\Downloads\\mediasweep-selection.txt" --to "' + suggestQuarantine() + '"';
+  document.getElementById('exportDlg').showModal();
+};
+document.getElementById('closeDlg').onclick = () => document.getElementById('exportDlg').close();
+document.getElementById('copyCmd').onclick = () => navigator.clipboard.writeText(document.getElementById('cmd').textContent);
+document.getElementById('copyPaths').onclick = () => navigator.clipboard.writeText(selectionLines().filter(l => !l.startsWith('#')).join('\r\n'));
+
+// ---------- lightbox ----------
+const lb = document.getElementById('lightbox');
+const WEB_IMG = /\.(jpe?g|png|gif|webp|avif|bmp)$/i, WEB_VID = /\.(mp4|m4v|webm|mov)$/i;
+function openLightbox(id) {
+  const f = F[id];
+  let media;
+  if (f.kind === 'video' && WEB_VID.test(f.path)) media = el('video', { class: 'media', src: f.url, controls: true, autoplay: true, poster: f.thumb });
+  else media = el('img', { class: 'media', src: WEB_IMG.test(f.path) ? f.url : f.thumb, alt: '' });
+  if (media.tagName === 'IMG' && f.thumb) media.onerror = () => { media.onerror = null; media.src = f.thumb; };
+  const cb = el('input', { type: 'checkbox', checked: sel.has(f.path), onchange: e => { setPicked(f.path, e.target.checked); changed(); } });
+  lb.replaceChildren(media, el('div', { class: 'cap' },
+    el('div', { text: f.path }),
+    el('div', { text: [f.w && f.w + '×' + f.h, fmtBytes(f.size), f.taken, f.kind === 'video' && fmtDur(f.dur), f.reasons?.length && 'junk ' + Math.round(f.junk * 100) + ': ' + f.reasons.join(', ')].filter(Boolean).join(' · ') }),
+    el('label', { class: 'pick', style: 'justify-content:center' }, cb, 'remove'),
+    el('a', { href: f.url, target: '_blank', text: 'Open original' }), ' · Esc to close'));
+  lb.hidden = false;
+}
+lb.addEventListener('click', e => { if (e.target === lb) closeLightbox(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !lb.hidden) closeLightbox(); });
+function closeLightbox() { lb.querySelector('video')?.pause(); lb.hidden = true; lb.replaceChildren(); }
+
+persist();
+render();
+</script>
+</body>
+</html>

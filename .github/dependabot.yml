@@ -1,0 +1,11 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+  # Magick.NET bundles ImageMagick, which ships security fixes often.
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: monthly
