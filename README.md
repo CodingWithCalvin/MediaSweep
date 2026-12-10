@@ -152,6 +152,7 @@ This project is licensed under the **MIT License**. See the [LICENSE](LICENSE) f
 ## 👥 Contributors
 
 <!-- readme: contributors -start -->
+[![CalvinAllen](https://avatars.githubusercontent.com/u/41448698?v=4&s=64)](https://github.com/CalvinAllen) 
 <!-- readme: contributors -end -->
 
 ---
