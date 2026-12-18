@@ -3,7 +3,7 @@ using static MediaSweep.ReportWriter;
 
 namespace MediaSweep.Desktop;
 
-internal enum Category { Exact, Photos, Videos, Junk, Model, NotJunk, Processed, Errors, All }
+internal enum Category { Exact, Photos, Videos, Junk, Model, NotJunk, Processed, Errors, All, Rotation }
 internal enum ReviewState { Pending, NotJunk, Processed }
 internal readonly record struct FileDecision(ReviewState State, string? EditedPath = null);
 
@@ -34,6 +34,7 @@ internal sealed class Review
     public Dictionary<int, FileDecision> Decisions { get; }
     private readonly Dictionary<string, FileDto> _byPath;
     private readonly HashSet<int> _unsupportedFlags;
+    private readonly List<FileDto> _rotations;
     private readonly Dictionary<string, string> _moved;
     private readonly Dictionary<string, string> _errors;
 
@@ -44,8 +45,16 @@ internal sealed class Review
         Decisions = decisions;
         _byPath = data.Files.ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
         // Keep original findings and manual picks intact. Filter unsupported reasons once per opened scan.
-        _unsupportedFlags = data.Files.Where(f => f.Review is { Flagged: true } review &&
-            !VisionFinding.HasEvidence(review.Reason)).Select(f => f.Id).ToHashSet();
+        _unsupportedFlags = [];
+        _rotations = [];
+        foreach (var file in data.Files)
+        {
+            if (file.Review is not { Flagged: true } review) continue;
+            if (review.Model == RotationDetector.Name || VisionFinding.HasEvidence(review.Reason, "orientation"))
+                _rotations.Add(file);
+            else if (!VisionFinding.HasEvidence(review.Reason))
+                _unsupportedFlags.Add(file.Id);
+        }
         _errors = data.Errors.ToDictionary(e => e.Path, e => e.Error, StringComparer.OrdinalIgnoreCase);
         _moved = new(StringComparer.OrdinalIgnoreCase);
         foreach (var e in moves.SelectMany(b => b.Entries).Where(e => !e.Restored))
@@ -69,7 +78,24 @@ internal sealed class Review
         .Where(f => !Resolved(f.Id) && f.Junk >= minScore / 100d);
 
     public IEnumerable<FileDto> ModelFlags => Data.Files.Where(f =>
-        f.Review?.Flagged == true && !_unsupportedFlags.Contains(f.Id) && !Resolved(f.Id));
+        f.Review is { Flagged: true } review && review.Model != RotationDetector.Name &&
+        !_unsupportedFlags.Contains(f.Id) && !Resolved(f.Id));
+
+    public IEnumerable<FileDto> Rotations => _rotations.Where(f => !Resolved(f.Id) && !_moved.ContainsKey(f.Path));
+
+    // History categories and All files are opt-in. Never open them as a substitute for pending work.
+    public Category DefaultCategory(bool checkRotation, int minScore)
+    {
+        bool OpenGroup(GroupDto group) => group.Items.Any(m => m.Id != group.Keep && CanSelect(Data.Files[m.Id]));
+        if (Rotations.Any()) return Category.Rotation;
+        if (Data.Exact.Any(OpenGroup)) return Category.Exact;
+        if (Data.Similar.Any(OpenGroup)) return Category.Photos;
+        if (Data.Videos.Any(OpenGroup)) return Category.Videos;
+        if (JunkFiles(minScore).Any()) return Category.Junk;
+        if (ModelFlags.Any()) return Category.Model;
+        if (Data.Errors.Count > 0) return Category.Errors;
+        return checkRotation ? Category.Rotation : Category.Junk;
+    }
 
     public IEnumerable<int> WithState(ReviewState state) =>
         Decisions.Where(pair => pair.Value.State == state).Select(pair => pair.Key);
@@ -94,9 +120,11 @@ internal sealed class Review
 
         ResultRow Row(FileDto f, string verdict, bool suggested = false)
         {
-            if (_unsupportedFlags.Contains(f.Id)) f = f with { Review = null };
             var moved = _moved.TryGetValue(f.Path, out var path);
             var decision = Decisions.GetValueOrDefault(f.Id);
+            // The editor and the detail pane both receive the projected file, never a dismissed reason.
+            if (_unsupportedFlags.Contains(f.Id) || decision.State == ReviewState.NotJunk)
+                f = f with { Review = null };
             var detail = new List<string>();
             if (moved) detail.Add("In quarantine · " + path);
             if (_errors.TryGetValue(f.Path, out var error)) detail.Add(error);
@@ -104,7 +132,7 @@ internal sealed class Review
             {
                 var label = decision.State == ReviewState.Processed ? "Processed" : "Not junk";
                 detail.Add(label + " · Excluded from pending moves.");
-                if (category == Category.All) verdict = label;
+                verdict = label;
             }
             else
             {
@@ -145,6 +173,7 @@ internal sealed class Review
         {
             Category.Junk => JunkFiles(minScore),
             Category.Model => ModelFlags,
+            Category.Rotation => Rotations,
             Category.NotJunk or Category.Processed => WithState(category == Category.Processed ? ReviewState.Processed : ReviewState.NotJunk)
                 .Select(id => Data.Files[id]).OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase),
             Category.Errors => Data.Errors.Select(e => _byPath[e.Path]),
@@ -154,6 +183,7 @@ internal sealed class Review
         {
             Category.Junk => $"Score {f.Junk * 100:0}",
             Category.Model => "Model flag",
+            Category.Rotation => "Needs rotation",
             Category.NotJunk => "Not junk",
             Category.Processed => "Processed",
             Category.Errors => "Unreadable",

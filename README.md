@@ -10,9 +10,9 @@
 
 Extract the **MediaSweep-Windows-x64** artifact from a Windows build and open **MediaSweep.Desktop.exe**. Keep the other files in the extracted folder. The build includes the .NET runtime. For video previews and visual matching, install ffmpeg and ffprobe on `PATH` before opening the app. Without them, videos still get exact duplicate checks.
 
-To run from this checkout on Windows with the .NET 10 SDK, use `dotnet run --project src/MediaSweep.Desktop -c Release`.
+To run from this checkout on Windows with the .NET 10 SDK, use `dotnet run --project src/MediaSweep.Desktop -c Release`. The first desktop build fetches the pinned [TinyLens orientation model](https://huggingface.co/tinylens/image-orientation-small) (22 MB) and checks its SHA-256 hash. Later builds reuse the copy in `artifacts/models`. Keep the published `Models` folder with the app.
 
-1. Choose **New scan**, browse to one or more folders, and select **Start scan**. Subfolders are included. Cloud-only files and AI review are off by default.
+1. Choose **New scan**, browse to one or more folders, and select **Start scan**. Subfolders and the built-in rotation check are on by default. Cloud-only files and optional AI review are off by default.
 2. Follow **Progress** or cancel the scan. **Scan history** keeps each run, including its settings and activity. **Scan again** copies the name, folders, and checkboxes into a new scan. Change the options, including AI review, before starting. New runs use the current settings and reuse analysis for unchanged files.
 3. In **Results**, choose a category, search paths, or adjust the junk score. Photos and sampled video frames load on demand. Select a row for a larger preview and use **Open file** to view the original or play a video. Extra exact copies and near-identical re-saves start checked. AI flags and junk scores alone never select a file. Picks are saved across categories and restarts.
 4. In **Move preview**, check the full list, including linked Live Photo clips. Choose a dedicated new, empty, or existing MediaSweep quarantine folder. Confirm **Move to quarantine** to move files. The app checks sizes and modification times, skips changed or missing files, and shows individual failures. It does not overwrite occupied paths.
@@ -23,9 +23,9 @@ To run from this checkout on Windows with the .NET 10 SDK, use `dotnet run --pro
 
 Select a photo in **Results → AI flags** to read **Why flagged**. Dogs, other pets and people can be the subject even when they fill the frame or hide the background. An obstruction flag needs evidence of something covering the camera, such as a finger over the lens. A scene caption alone leaves the photo unflagged.
 
-AI review checks orientation separately on each photo, after applying the file's orientation metadata. The model reports which edge should be the top using a reference such as standing people, rooftops, trees, the sky and ground, or text. MediaSweep uses that direction to suggest a 90° or 180° rotation. It skips the suggestion if the model cannot identify a reference or direction. Check the preview before rotating in **Edit photo**.
+**Check photo rotation** works offline without Ollama or llama.cpp. It uses the displayed photo after applying orientation metadata. The built-in model checks the original preview and a proposed 90° or 180° correction. Both checks must score at least 65% in favor of the turn and the corrected upright view respectively. This can miss ambiguous photos. Suggestions open first in **Results → Needs rotation**. Select **Rotate photo…** to review, turn and save a copy. To rotate a photo manually, choose **All files → Edit photo**.
 
-Opening a saved scan applies the same check to old AI flags. The original report and your selections stay intact. To get fresh explanations, choose **Scan again** with **AI review** enabled. The first run with the new review instructions rechecks photos even if the previous model answers were cached.
+For scans made before the built-in checker, choose **Scan again** and leave **Check photo rotation** checked. You can turn off **AI review** for a faster scan. The two checks have separate caches. A rotation suggestion takes priority, so the optional model skips that photo.
 
 Choose **Edit photo** to rotate in 90° steps, drag a crop, or adjust brightness, contrast and saturation. Drag inside the crop frame to move it. Switch between **Original** and **Edited** to compare, or use **Reset all** to start over.
 
@@ -33,9 +33,9 @@ Choose **Edit photo** to rotate in 90° steps, drag a crop, or adjust brightness
 
 **Mark original as processed** is checked by default when saving. You can also choose **Mark processed** without editing. This removes the original from active junk and AI flags and pending moves for that file version across scans. Choose **Processed** to find it again, **Open edit** for the latest saved copy, or **Reopen photo** to return the original to review. Saved copies are independent files and may appear in later scans of their folder.
 
-**Correct a junk finding.** In **Results**, select a file under **Likely junk** or **AI flags** and choose **Not junk** below the preview. This clears both flags and excludes the file from pending moves, including duplicate suggestions. The desktop app remembers the decision across scans for the same path, size, and modification time. To reverse it, choose the **Not junk** filter, select the file, and click **Undo not junk**. Undo restores the original findings and leaves the move box unchecked.
+**Dismiss a finding.** Select **Not junk** below the preview to dismiss a junk, rotation or AI finding. The app remembers the decision across scans for the same path, size and modification time. New scans skip both model checks for files marked **Not junk** or **Processed**. These files are protected from pending moves. They remain accessible through their history filters, **All files** and related duplicate groups. To reverse a dismissal, choose **Not junk**, select the file and click **Undo not junk**. This restores findings available in that scan. Scan again to run checks skipped during the dismissal.
 
-**Open report** opens the original HTML snapshot. **Report folder** also contains `analysis.csv`. Both preserve the original scan findings. Desktop previews follow moves recorded in the same scan. Standalone HTML uses original paths and has its own selection.
+**Open report** opens the HTML snapshot with decisions applied at scan time. Later decisions affect the desktop view and future scans. **Report folder** also contains `analysis.csv` with raw measurements. Desktop previews follow moves recorded in the same scan. Standalone HTML uses original paths and has its own selection.
 
 ### Local storage
 
@@ -47,7 +47,7 @@ HTML and CSV reports remain in the `runs` folder. Quarantine manifests stay alon
 
 ### Optional local photo review
 
-In **Settings → Local models**, choose an engine and save its settings. The setup and Windows controls follow Mutt Stack’s Scout. MediaSweep uses vision models to check for covered lenses, pocket shots, accidental framing and incorrect orientation that ordinary focus and exposure scores can miss.
+In **Settings → Local models**, choose an engine and save its settings. The setup and Windows controls follow Mutt Stack’s Scout. MediaSweep uses the selected vision model to check for covered lenses, pocket shots and accidental framing. The built-in rotation checker needs no setup.
 
 - **Managed llama.cpp** — Choose **llama.cpp** and **Let MediaSweep launch llama-server**. Choose a model storage folder. To prepare the bundled profile, enable model and runtime downloads and experimental models, then click **Download / verify profile and runtime**. This downloads a pinned [SmolVLM 500M model and vision projector](https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/tree/72e986006ef53e37cdd3f6d4241c90b0f01df376) (546 MB) and [llama.cpp b11908](https://github.com/ggml-org/llama.cpp/releases/tag/b11908). MediaSweep verifies sizes and SHA-256 hashes. Downloads at scan time require separate opt-in. The managed server starts for review and stops afterward.
 - **Custom GGUF files** — Select a vision model and its matching `mmproj` file. Prepare the runtime with the runtime-only button. Compatibility depends on the pair. Zero GPU layers selects CPU. Positive values use Vulkan and require a compatible driver. Generation threads, prompt threads, context size, and request timeout are configurable.

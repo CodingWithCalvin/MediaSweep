@@ -56,6 +56,8 @@
   .badge.score { right: 6px; bottom: 6px; background: var(--drop); }
   .badge.live { right: 6px; top: 6px; background: #7c3aed; }
   .pick { display: flex; align-items: center; gap: 6px; margin: 6px 0 2px; font-size: 13px; cursor: pointer; user-select: none; }
+  .pick.protected { cursor: default; }
+  #lightbox .pick { justify-content: center; }
   .tile.picked .pick { color: var(--drop); font-weight: 600; }
   .name { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .meta { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -145,12 +147,13 @@ const distLabel = it => isNear(it) ? (it.dist === 0 && it.color < 1 ? 'identical
 const plural = (n, w) => n.toLocaleString() + ' ' + w + (n === 1 ? '' : 's');
 
 // ---------- selection (stored as paths so it survives reloads) ----------
+const canPick = path => byPath.has(path) && !byPath.get(path).moveProtected;
 let sel;
 try {
   const saved = JSON.parse(localStorage.getItem(STORE));
-  if (Array.isArray(saved)) sel = new Set(saved);
+  if (Array.isArray(saved)) sel = new Set(saved.filter(canPick));
 } catch { /* Some local viewers disable storage. */ }
-sel ??= new Set(defaultSelection());
+sel ??= new Set(defaultSelection().filter(canPick));
 function defaultSelection() {
   const s = [];
   for (const g of D.exact) for (const it of g.items) if (it.id !== g.keep) s.push(F[it.id].path);
@@ -159,6 +162,7 @@ function defaultSelection() {
 }
 function persist() { try { localStorage.setItem(STORE, JSON.stringify([...sel])); } catch { /* storage full or disabled */ } }
 function setPicked(path, on) {
+  if (!canPick(path)) return;
   on ? sel.add(path) : sel.delete(path);
   for (const t of document.querySelectorAll('.tile')) {
     if (t.dataset.path !== path) continue;
@@ -214,7 +218,11 @@ function moreButton(v, key, total, page) {
   const n = shown(key, page);
   if (total > n) v.append(el('button', { class: 'btn more', text: 'Show more (' + (total - n).toLocaleString() + ' left)', onclick: () => { state.shown[key] = n + page; render(); } }));
 }
-function bulk(paths, on) { for (const p of paths) on ? sel.add(p) : sel.delete(p); changed(); render(); }
+function bulk(paths, on) {
+  for (const p of paths) on && canPick(p) ? sel.add(p) : sel.delete(p);
+  changed();
+  render();
+}
 
 // ---------- tiles ----------
 // Defer video reads until a tile approaches the viewport, especially on network drives.
@@ -257,6 +265,13 @@ function originalMedia(f, large = false) {
   return media;
 }
 
+function picker(f) {
+  return el('label', { class: f.moveProtected ? 'pick protected' : 'pick' },
+    el('input', { type: 'checkbox', checked: sel.has(f.path), disabled: f.moveProtected,
+      onchange: e => { setPicked(f.path, e.target.checked); changed(); } }),
+    f.moveProtected ? 'Protected by desktop review' : 'remove');
+}
+
 function tile(id, o = {}) {
   const f = F[id];
   const picked = sel.has(f.path);
@@ -267,9 +282,7 @@ function tile(id, o = {}) {
       o.keep ? el('span', { class: 'badge keepb', text: '★ keep' }) : null,
       o.member?.dist != null && !o.keep ? el('span', { class: 'badge tr', text: distLabel(o.member) }) : (f.live ? el('span', { class: 'badge live', text: 'LIVE' }) : null),
       o.junk ? el('span', { class: 'badge score', text: 'junk ' + Math.round(f.junk * 100) }) : null),
-    el('label', { class: 'pick' },
-      el('input', { type: 'checkbox', checked: picked, onchange: e => { setPicked(f.path, e.target.checked); changed(); } }),
-      'remove'),
+    picker(f),
     el('div', { class: 'name', title: f.path, text: f.name }),
     el('div', { class: 'meta', title: f.dir, text: f.dir }),
     el('div', { class: 'meta', text: (f.w ? f.w + '×' + f.h + ' · ' : '') + fmtBytes(f.size) }),
@@ -370,9 +383,12 @@ function suggestQuarantine() {
   return m ? m[0] + 'MediaSweep-Quarantine' : r.replace(/[\\/]+$/, '') + '\\_MediaSweep-Quarantine';
 }
 function selectionLines() {
-  const paths = [...sel];
+  const paths = [...sel].filter(canPick);
   const companions = [];
-  for (const p of paths) { const c = byPath.get(p)?.companion; if (c && !sel.has(c)) companions.push(c); }
+  for (const p of paths) {
+    const c = byPath.get(p).companion;
+    if (c && !byPath.get(c)?.moveProtected && !sel.has(c)) companions.push(c);
+  }
   const lines = ['# MediaSweep selection, report generated ' + D.generated, ...paths];
   if (companions.length) lines.push('# Live Photo motion clips belonging to the photos above', ...companions);
   return lines;
@@ -399,11 +415,10 @@ const lb = document.getElementById('lightbox');
 function openLightbox(id) {
   const f = F[id];
   const media = originalMedia(f, true);
-  const cb = el('input', { type: 'checkbox', checked: sel.has(f.path), onchange: e => { setPicked(f.path, e.target.checked); changed(); } });
   lb.replaceChildren(media, el('div', { class: 'cap' },
     el('div', { text: f.path }),
     el('div', { text: [f.w && f.w + '×' + f.h, fmtBytes(f.size), f.taken, f.kind === 'video' && fmtDur(f.dur), f.reasons?.length && 'junk ' + Math.round(f.junk * 100) + ': ' + f.reasons.join(', ')].filter(Boolean).join(' · ') }),
-    el('label', { class: 'pick', style: 'justify-content:center' }, cb, 'remove'),
+    picker(f),
     el('a', { href: f.url, target: '_blank', rel: 'noopener', text: 'Open original' }), ' · Esc to close'));
   lb.hidden = false;
 }

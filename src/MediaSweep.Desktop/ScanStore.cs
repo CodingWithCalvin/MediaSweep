@@ -13,6 +13,8 @@ internal sealed record Preferences
     public string[] Excludes { get; init; } = [];
     public string? Model { get; init; }
     public bool UseLlama { get; init; }
+    // Stored in the scan's existing settings snapshot. Null identifies scans before the built-in checker.
+    public bool? CheckRotation { get; init; }
     public ManagedOptions Managed { get; init; } = new();
     [JsonIgnore] public string? ModelName => !UseLlama ? Model : Managed.UseExisting ? $"llama.cpp · port {Managed.Port}" :
         string.IsNullOrWhiteSpace(Managed.ModelFile) ? ManagedDownloads.ProfileName : Path.GetFileName(Managed.ModelFile);
@@ -30,11 +32,17 @@ internal sealed record Run(string Id, string Name, string[] Roots, bool Videos, 
     public List<string> Activity { get; init; } = [];
     public string? Warning { get; set; }
     [JsonIgnore] public bool Completed => Status == "Complete";
+    [JsonIgnore] public bool CheckRotation => Options.CheckRotation == true;
     [JsonIgnore] public bool Ready => Completed || Status == "Ready for review";
     [JsonIgnore] public string Label => Status + (Vision ? Warning is null ? "  ·  AI" : "  ·  AI partial" : "");
     [JsonIgnore] public string Date => Started.ToLocalTime().ToString("MMM d, yyyy · HH:mm:ss");
     [JsonIgnore] public string Library => string.Join(Environment.NewLine, Roots);
     public void Log(string message) => Activity.Add($"{DateTime.Now:HH:mm:ss}    {message}");
+    public void Warn(string message)
+    {
+        Warning = string.IsNullOrEmpty(Warning) ? message : Warning + " " + message;
+        Log(message);
+    }
 }
 
 /// <summary>Each scan owns an immutable report and a separate, editable selection and move history.</summary>
@@ -104,9 +112,13 @@ internal sealed partial class ScanStore
 
         try
         {
-            var results = await ScanCommand.ScanAsync(options, Report, ct, run.Vision
-                ? (results, token) => InspectPhotosAsync(results, run, vision, Report, token, skipVision)
-                : null, analysisCache: Database.LoadAnalysis());
+            var results = await ScanCommand.ScanAsync(options, Report, ct, async (scan, token) =>
+            {
+                int resolved = Database.ApplyDecisions(scan.All, token);
+                if (resolved > 0) run.Log($"Applied {resolved:N0} saved Not junk or Processed decisions.");
+                if (run.CheckRotation) CheckRotations(scan, run, Report, token);
+                if (run.Vision) await InspectPhotosAsync(scan, run, vision, Report, token, skipVision);
+            }, analysisCache: Database.LoadAnalysis());
             var data = CreateData(results, options, includeAll: true);
             run.Log($"{data.Stats.Photos:N0} photos · {data.Stats.Videos:N0} videos · {data.Errors.Count:N0} unreadable");
             if (results.SkippedCloudOnly + results.SkippedEmpty > 0)
@@ -139,7 +151,7 @@ internal sealed partial class ScanStore
         Action<ScanProgress> report, CancellationToken scanToken, CancellationToken skipVision)
     {
         var model = run.Options.ModelName!;
-        var photos = results.All.Where(m => m.Kind == MediaKind.Image && m.Analyzed && m.Error is null).ToList();
+        var photos = results.All.Where(m => CanReview(m) && m.Review?.Flagged != true).ToList();
         if (photos.Count == 0) return;
         using var review = CancellationTokenSource.CreateLinkedTokenSource(scanToken, skipVision);
         var ct = review.Token;
@@ -208,18 +220,16 @@ internal sealed partial class ScanStore
                 }
                 report(new("Reviewing photos with " + model, checkedCount + failures, photos.Count));
             }
-            if (failures > 0) run.Warning = $"AI review skipped {failures:N0} photos. See Progress for details.";
+            if (failures > 0) run.Warn($"AI review skipped {failures:N0} photos. See Progress for details.");
         }
         catch (OperationCanceledException) when (skipVision.IsCancellationRequested && !scanToken.IsCancellationRequested)
         {
-            run.Warning = $"AI review skipped. Kept {checkedCount:N0} of {photos.Count:N0} photo checks.";
-            run.Log(run.Warning);
+            run.Warn($"AI review skipped. Kept {checkedCount:N0} of {photos.Count:N0} photo checks.");
         }
         catch (Exception e) when (!scanToken.IsCancellationRequested)
         {
             // An optional model failure must not cost the user the normal report.
-            run.Warning = $"Local photo review stopped after {checkedCount:N0} of {photos.Count:N0}. {e.Message}";
-            run.Log(run.Warning);
+            run.Warn($"Local photo review stopped after {checkedCount:N0} of {photos.Count:N0}. {e.Message}");
         }
         finally
         {

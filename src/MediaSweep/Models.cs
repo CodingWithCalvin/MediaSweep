@@ -42,6 +42,7 @@ public sealed class MediaInfo
     [System.Text.Json.Serialization.JsonIgnore] public string? LivePhotoVideo { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public JunkResult? Junk { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public PhotoReview? Review { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool ReviewResolved { get; set; }
 
     [System.Text.Json.Serialization.JsonIgnore] public DateTime Modified => new(MTimeTicks, DateTimeKind.Utc);
     [System.Text.Json.Serialization.JsonIgnore] public long Pixels => (long)Width * Height;

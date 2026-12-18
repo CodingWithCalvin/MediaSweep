@@ -2,6 +2,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using ImageMagick;
 
@@ -131,7 +132,11 @@ internal static class WorkflowTests
         Check(again.Ready && ollama.Chats == 2 &&
               store.Open(standard).Data.Files.All(f => f.Review is null),
             "Re-enable AI on another run, reusing the model cache and preserving the original report.");
-        CheckModelResults(store.Open(again), store.Folder(again));
+        var repeated = store.Open(again);
+        CheckModelResults(repeated, store.Folder(again));
+        Check(repeated.Rows(Category.NotJunk, "", 50).Single().File.Review is null &&
+              File.ReadAllText(Path.Combine(store.Folder(again), "report.html")).Contains("\"moveProtected\":true"),
+            "A dismissed duplicate stays out of model review and is protected in the new HTML report.");
         File.SetLastWriteTimeUtc(copy, File.GetLastWriteTimeUtc(copy).AddMinutes(-1));
         ollama.Installed = false;
         var unavailable = NewRun(true);
@@ -151,27 +156,43 @@ internal static class WorkflowTests
             "Preserve cancelled history separately from completed reports.");
 
         var orientationStore = new ScanStore(Path.Combine(work, "orientation-history"));
-        using var orientationVision = new LocalVision(new PhotoHandler(orientation: true));
-        var orientation = NewRun(true);
-        await orientationStore.ScanAsync(orientation, orientationVision, _ => { }, CancellationToken.None);
+        // Seed a known recommendation so the workflow assertions don't depend on a model guessing a synthetic picture.
+        using (var image = new MagickImage(MagickColors.Black, 120, 160))
+        using (var half = new MagickImage(MagickColors.White, 60, 160))
+        {
+            image.Composite(half, 60, 0, CompositeOperator.Over);
+            image.Write(portrait);
+        }
+        var key = RotationDetector.CacheVersion + "/" + Convert.ToHexString(SHA256.HashData(ImageAnalyzer.Preview(portrait, 224)));
+        orientationStore.Database.SaveFindings(new() { [key] = RotationDetector.Suggest(3, .90f, 0, .92f) });
+        var orientation = NewRun(false) with { Options = new Preferences { CheckRotation = true } };
+        requests = ollama.Requests;
+        await orientationStore.ScanAsync(orientation, vision, _ => { }, CancellationToken.None);
         Check(orientation.Ready && orientation.Warning is null, string.Join(Environment.NewLine, orientation.Activity));
         var reopened = new ScanStore(orientationStore.Root).Open(orientation);
-        var copies = reopened.Rows(Category.Exact, "", 50);
-        Check(copies.Count == 2 && copies.All(r => r.File.Review is { Flagged: false }),
-            "A dog blocking the view is not evidence of a covered lens.");
-        var rotated = reopened.Rows(Category.Model, "", 50).Single();
-        Check(rotated.File.Path == portrait && rotated.FlagReason is { } explanation &&
-              explanation.Contains("buildings", StringComparison.OrdinalIgnoreCase) && explanation.Contains("90° clockwise"),
-            "Reopen the correction inferred from left-facing building tops even without a model explanation.");
+        var rotated = reopened.Rows(Category.Rotation, "", 50).Single();
+        Check(ollama.Requests == requests && !reopened.ModelFlags.Any() &&
+              reopened.DefaultCategory(true, 50) == Category.Rotation && rotated.File.Path == portrait &&
+              rotated.FlagReason?.Contains("90° clockwise") == true && !rotated.Selected,
+            "Open rotation suggestions with AI review off, without automatically selecting a photo.");
+        orientationStore.SetNotJunk(orientation, reopened, rotated.File.Id, true);
+        var rescan = orientation with { Id = Guid.NewGuid().ToString("N"), Activity = [] };
+        await orientationStore.ScanAsync(rescan, vision, _ => { }, CancellationToken.None);
+        var dismissed = new ScanStore(orientationStore.Root).Open(rescan);
+        Check(rescan.Ready && !dismissed.Rotations.Any() &&
+              dismissed.Rows(Category.NotJunk, "", 50).Single().File.Path == portrait &&
+              !File.ReadAllText(Path.Combine(orientationStore.Folder(rescan), "report.html")).Contains("TinyLens") &&
+              dismissed.Data.Files.Single(f => f.Path == portrait).Review is null,
+            "Rescanning must apply Not junk before checking the rotation cache and exporting the report.");
     }
 
     private static void CheckModelResults(Review review, string folder)
     {
         var copies = review.Rows(Category.Exact, "", 50);
-        Check(copies.Count == 2 && copies.All(row => row.File.Review is { Flagged: false } &&
+        Check(copies.Count == 2 && copies.All(row => (row.NotJunk ? row.File.Review is null : row.File.Review is { Flagged: false }) &&
               row.FlagReason is null && !row.Detail.Contains(Caption, StringComparison.OrdinalIgnoreCase)),
             "A caption alone must not appear as a flag or in the file details, even on a cache hit.");
-        Check(review.Data.Files.Count(f => f.Review is not null) == 3 &&
+        Check(review.Data.Files.Count(f => f.Review is not null) == 3 - copies.Count(row => row.NotJunk) &&
               review.Rows(Category.Model, "", 50).Single().FlagReason == Reason,
             "Keep the supported obstruction finding.");
         foreach (var file in new[] { "report.html", "analysis.csv" })
@@ -200,7 +221,7 @@ internal static class WorkflowTests
         if (!ok) throw new InvalidOperationException(message);
     }
 
-    private sealed class PhotoHandler(bool orientation = false) : HttpMessageHandler
+    private sealed class PhotoHandler : HttpMessageHandler
     {
         public int Requests, Chats;
         public bool Installed = true;
@@ -221,12 +242,7 @@ internal static class WorkflowTests
                     var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
                     using var image = new MagickImage(body.GetProperty("messages")[0].GetProperty("images")[0].GetBytesFromBase64());
                     var portrait = image.Height > image.Width;
-                    var answer = (orientation, portrait) switch
-                    {
-                        (true, true) => new { cue = "buildings", up = "left", issue = "none", reason = "" },
-                        (true, false) => new { cue = "none", up = "unknown", issue = "obstruction", reason = "A dog is blocking the view." },
-                        _ => new { cue = "none", up = "unknown", issue = "obstruction", reason = portrait ? Reason : Caption }
-                    };
+                    var answer = new { issue = "obstruction", reason = portrait ? Reason : Caption };
                     var content = JsonSerializer.Serialize(answer);
                     return Json(new { done = true, done_reason = "stop", message = new { content } });
                 }

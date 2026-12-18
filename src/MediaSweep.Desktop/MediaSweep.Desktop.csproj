@@ -9,12 +9,40 @@
     <ApplicationIcon>MediaSweep.ico</ApplicationIcon>
     <Version>0.1.0</Version>
     <Company>Coding With Calvin</Company>
+    <OrientationModelRevision>dfe36fa8bc66cd6242cde1fc85baba2053c60763</OrientationModelRevision>
+    <OrientationModelHash>df53b42101d5b9eaf9acbfb88b82aed9ea491118c2f81b981571f971ceb0ee3c</OrientationModelHash>
+    <OrientationModelDir>$(ArtifactsPath)/models/$(OrientationModelRevision)</OrientationModelDir>
+    <OrientationModel>$(OrientationModelDir)/image-orientation-small.onnx</OrientationModel>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" GeneratePathProperty="true" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
     <InternalsVisibleTo Include="MediaSweep.Desktop.Tests" />
     <ProjectReference Include="../MediaSweep/MediaSweep.csproj" />
     <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(OrientationModel)" Link="Models/image-orientation-small.onnx"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Update="Apache-2.0.txt;THIRD-PARTY-NOTICES.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(PkgMicrosoft_ML_OnnxRuntime)/LICENSE*;$(PkgMicrosoft_ML_OnnxRuntime)/ThirdPartyNotices*"
+          Condition="'$(PkgMicrosoft_ML_OnnxRuntime)' != ''" Link="OnnxRuntime/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- Keep the verified model across rebuilds. Project references also copy this sidecar. -->
+  <Target Name="PrepareOrientationModel" BeforeTargets="PrepareForBuild;GetCopyToOutputDirectoryItems;GetCopyToPublishDirectoryItems"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_ModelDownload Condition="!Exists('$(OrientationModel)')">$([System.Guid]::NewGuid()).partial</_ModelDownload>
+      <_ModelFile>$(OrientationModel)</_ModelFile>
+      <_ModelFile Condition="'$(_ModelDownload)' != ''">$(OrientationModelDir)/$(_ModelDownload)</_ModelFile>
+    </PropertyGroup>
+    <MakeDir Directories="$(OrientationModelDir)" />
+    <DownloadFile Condition="'$(_ModelDownload)' != ''"
+                  SourceUrl="https://huggingface.co/tinylens/image-orientation-small/resolve/$(OrientationModelRevision)/onnx/model_quantized.onnx"
+                  DestinationFolder="$(OrientationModelDir)" DestinationFileName="$(_ModelDownload)" Retries="2" />
+    <VerifyFileHash File="$(_ModelFile)" Algorithm="SHA256" Hash="$(OrientationModelHash)" />
+    <Move Condition="'$(_ModelDownload)' != ''" SourceFiles="$(_ModelFile)" DestinationFiles="$(OrientationModel)" />
+  </Target>
 </Project>

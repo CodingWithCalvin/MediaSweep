@@ -1,0 +1,23 @@
+Image orientation model
+
+MediaSweep includes the quantized ONNX weights of tinylens/image-orientation-small.
+The file onnx/model_quantized.onnx is distributed unchanged under the name
+Models/image-orientation-small.onnx. The Apache License, Version 2.0, applies
+to these weights. See Apache-2.0.txt.
+
+Model card and source revision
+https://huggingface.co/tinylens/image-orientation-small/tree/dfe36fa8bc66cd6242cde1fc85baba2053c60763
+
+The model uses the DINOv2 backbone (Oquab et al., 2023) via timm under the
+Apache License, Version 2.0. The model authors credit the following datasets.
+
+  Open Images V7, Flickr authors (CC BY 2.0), annotations (CC BY 4.0)
+  DocLayNet, IBM Research (Pfitzmann et al., 2022), CDLA-Permissive-1.0
+  DiffusionDB (Wang et al., 2023), CC0 1.0
+  Manga109-s (Aizawa et al., 2020 and Matsui et al., 2017)
+
+ONNX Runtime
+
+Microsoft ONNX Runtime is distributed under the MIT License.
+See the OnnxRuntime folder for its license and third-party notices.
+https://github.com/microsoft/onnxruntime

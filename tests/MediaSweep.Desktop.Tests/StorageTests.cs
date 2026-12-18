@@ -140,7 +140,44 @@ internal static class StorageTests
         Check(restarted.History(out _).First().Status == "Ready for review" && !pending.Selected &&
               pending.CanSelect && !pending.Processed && pending.EditedPath == editedPath,
             "Reopening a scan and a photo preserves the edit and leaves the original unchecked.");
+        CheckDismissedRuns(Path.Combine(work, "dismissed"), report with
+        {
+            Stats = new(1, 0, flagged.Size, 0, 0, false), Files = [flagged with { Id = 0 }],
+            Exact = [], Similar = [], Videos = [], Junk = [0]
+        });
         CheckVersionOneUpgrade(Path.Combine(work, "version-one"));
+    }
+
+    private static void CheckDismissedRuns(string root, ReportDto report)
+    {
+        var store = new ScanStore(root);
+        var original = new Run(Guid.NewGuid().ToString("N"), "Original", report.Roots.ToArray(), false, false, true,
+            new Preferences { Model = "local" }, DateTimeOffset.UtcNow) { Status = "Ready for review" };
+        store.Database.SaveRun(original, report);
+        var review = store.Open(original);
+        Check(review.Rows(Category.Model, "", 50).Single().FlagReason == "Mostly white." && review.JunkFiles(50).Any(),
+            "Start with a genuine AI flag and a junk finding for the same photo.");
+        store.SetNotJunk(original, review, 0, true);
+
+        var later = original with { Id = Guid.NewGuid().ToString("N"), Name = "Later", Started = original.Started.AddMinutes(1) };
+        store.Database.SaveRun(later, report);
+        var restarted = new ScanStore(root);
+        foreach (var run in new[] { original, later })
+        {
+            var opened = restarted.Open(run);
+            Check(!opened.ModelFlags.Any() && !opened.JunkFiles(35).Any() &&
+                  opened.DefaultCategory(false, 50) == Category.Junk && opened.DefaultCategory(true, 50) == Category.Rotation,
+                $"{run.Name} scan must open an empty findings category instead of resurfacing a dismissed photo.");
+            foreach (var category in new[] { Category.All, Category.NotJunk })
+            {
+                var row = opened.Rows(category, "", 50).Single();
+                Check(row.NotJunk && row.CanCorrect && !row.CanSelect && row.File.Review is null && row.FlagReason is null,
+                    $"{run.Name} scan must offer Undo in {category} without showing the dismissed AI reason.");
+            }
+        }
+        restarted.SetNotJunk(later, restarted.Open(later), 0, false);
+        Check(restarted.Open(original).Rows(Category.Model, "", 50).Single().FlagReason == "Mostly white.",
+            "Undo in a later scan must restore the original finding in history.");
     }
 
     private static void CheckVersionOneUpgrade(string root)

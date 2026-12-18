@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using ImageMagick;
 
 namespace MediaSweep.Desktop.Tests;
 
@@ -11,6 +12,7 @@ internal static class VisionTests
     public static async Task RunAsync()
     {
         CheckEvidence();
+        CheckRotation();
         await TestLlamaAsync();
         var ollama = new FakeOllama();
         using var vision = new LocalVision(ollama);
@@ -32,13 +34,11 @@ internal static class VisionTests
         Check(ollama.Chats == 1, "Photo sent to a cloud model.");
 
         ollama.CloudAlias = false;
-        ollama.Answer = """{"cue":"buildings","up":"left","issue":"none","reason":""}""";
-        var sideways = await vision.InspectAsync(model, image, ct);
-        Check(sideways.Flagged && sideways.Reason.Contains("buildings") && sideways.Reason.Contains("90° clockwise"),
-            "Detect rotation even when the scene is otherwise fine.");
+        ollama.Answer = """{"issue":"obstruction","reason":""}""";
+        Check(!(await vision.InspectAsync(model, image, ct)).Flagged, "An empty explanation cannot support a flag.");
         ollama.Answer = """{"reason":"Missing the decision."}""";
         await ExpectAsync<JsonException>(() => vision.InspectAsync(model, image, ct));
-        ollama.Answer = """{"cue":"none","up":"unknown","issue":"obstruction","reason":null}""";
+        ollama.Answer = """{"issue":"obstruction","reason":null}""";
         await ExpectAsync<InvalidDataException>(() => vision.InspectAsync(model, image, ct));
         using var cancel = new CancellationTokenSource();
         ollama.CancelOnChat = cancel;
@@ -47,8 +47,8 @@ internal static class VisionTests
 
     private static void CheckEvidence()
     {
-        static VisionFinding Parse(string issue, string reason, string cue = "none", string up = "unknown") =>
-            VisionFinding.Parse(JsonSerializer.Serialize(new { cue, up, issue, reason }));
+        static VisionFinding Parse(string issue, string reason) =>
+            VisionFinding.Parse(JsonSerializer.Serialize(new { issue, reason }));
 
         string[] captions =
         [
@@ -93,26 +93,29 @@ internal static class VisionTests
               Parse("accidental_framing", "The camera shows the inside of a pocket.").Flagged,
             "Keep specific framing findings.");
 
-        foreach (var cue in new[] { "standing_people", "buildings", "room", "trees", "sky_ground", "text" })
-        {
-            Check(!Parse("none", "", cue, "top").Flagged && !Parse("none", "", cue, "unknown").Flagged,
-                "Upright and uncertain photos need no rotation.");
-            foreach (var (edge, fix) in new[] { ("left", "90° clockwise"), ("right", "90° counterclockwise"), ("bottom", "180°") })
-            {
-                var finding = Parse("none", "", cue, edge);
-                Check(finding.Flagged && finding.Reason.Contains(edge) && finding.Reason.Contains(fix) &&
-                      VisionFinding.HasEvidence(finding.Reason), $"Keep {cue} facing {edge} on reopen and suggest {fix}.");
-            }
-        }
-        Check(!Parse("none", "", "none", "left").Flagged && !Parse("none", "", "dog", "bottom").Flagged &&
-              !Parse("none", "", "trees", "diagonal").Flagged, "Require an upright reference and a supported edge.");
-        var pet = Parse("obstruction", "The dog is blocking the view.", "trees", "right");
-        Check(pet.Flagged && pet.Reason.Contains("90° counterclockwise") && !pet.Reason.Contains("blocking"),
-            "A rotated pet portrait should only report the rotation.");
         Check(VisionFinding.HasEvidence("The rooftops and treetops point left. Rotate 90° clockwise.") &&
               VisionFinding.HasEvidence("The sky is on the left with the ground on the right.") &&
               VisionFinding.HasEvidence("The people stand with their feet above their heads. Rotate 180°."),
             "Retain orientation evidence in older scans.");
+    }
+
+    private static void CheckRotation()
+    {
+        foreach (var (turns, fix) in new[] { (1, "90° counterclockwise"), (2, "180°"), (3, "90° clockwise") })
+        {
+            var suggestion = RotationDetector.Suggest(turns, 0.65f, 0, 0.65f);
+            Check(suggestion.Flagged && suggestion.Reason.Contains(fix), $"Expected {fix} at the confidence threshold.");
+        }
+        Check(!RotationDetector.Suggest(0, 1f, 0, 1f).Flagged, "Leave an upright photo alone.");
+        Check(!RotationDetector.Suggest(1, 0.649f, 0, 1f).Flagged &&
+              !RotationDetector.Suggest(1, 1f, 0, 0.649f).Flagged,
+            "Require confidence in both the initial prediction and the rotated preview.");
+        Check(!RotationDetector.Suggest(3, 1f, 1, 1f).Flagged, "The corrected preview must be upright.");
+
+        // Exercise the packaged model and native runtime without assuming a prediction for a solid color.
+        using var detector = new RotationDetector(1);
+        using var image = new MagickImage(MagickColors.CornflowerBlue, 160, 120);
+        detector.Inspect(image.ToByteArray(MagickFormat.Jpeg));
     }
 
     private static async Task TestLlamaAsync()
@@ -137,12 +140,10 @@ internal static class VisionTests
         await using var session = await ManagedVision.StartAsync(existing, progress, ct, server);
         var review = await session.InspectAsync([1, 2, 3], ct);
         Check(server.CheckedHealth && !review.Flagged, "Local vision review failed.");
-        server.Answer = """{"cue":"none","up":"unknown","issue":"obstruction","reason":"An evergreen tree with lights."}""";
+        server.Answer = """{"issue":"obstruction","reason":"An evergreen tree with lights."}""";
         Check(!(await session.InspectAsync([1, 2, 3], ct)).Flagged, "A llama.cpp caption became a flag.");
-        server.Answer = """{"cue":"standing_people","up":"bottom","issue":"none","reason":""}""";
-        var inverted = await session.InspectAsync([1, 2, 3], ct);
-        Check(inverted.Flagged && inverted.Reason.Contains("heads") && inverted.Reason.Contains("180°"),
-            "Explain why the scene appears upside down.");
+        server.Answer = """{"issue":"accidental_framing","reason":"The camera shows the inside of a pocket."}""";
+        Check((await session.InspectAsync([1, 2, 3], ct)).Flagged, "Keep a supported llama.cpp framing finding.");
         server.Finish = "length";
         await ExpectAsync<InvalidDataException>(() => session.InspectAsync([1, 2, 3], ct));
         using var cancel = new CancellationTokenSource();
@@ -152,23 +153,22 @@ internal static class VisionTests
 
     private static void CheckReviewRequest(string? prompt, JsonElement schema)
     {
-        Check(prompt is VisionFinding.Prompt && prompt.Contains("sideways") && prompt.Contains("upside-down") &&
-              prompt.Contains("caption") && prompt.Contains("Dogs"), "Both backends must check rotation and protect portraits.");
+        Check(prompt is VisionFinding.Prompt && prompt.Contains("caption") && prompt.Contains("Dogs"),
+            "Both backends must distinguish accidental shots from captions and pet portraits.");
         var fields = schema.GetProperty("properties");
-        string?[] Values(string key) => fields.GetProperty(key).GetProperty("enum").EnumerateArray().Select(e => e.GetString()).ToArray();
         Check(schema.GetProperty("type").GetString() == "object" &&
-              schema.GetProperty("required").EnumerateArray().Select(e => e.GetString()).SequenceEqual(["cue", "up", "issue", "reason"]) &&
-              Values("cue").SequenceEqual(["none", "standing_people", "buildings", "room", "trees", "sky_ground", "text"]) &&
-              Values("up").SequenceEqual(["unknown", "top", "left", "right", "bottom"]) &&
-              Values("issue").SequenceEqual(["none", "obstruction", "accidental_framing"]),
-            "Require a scene reference and an up direction independently of the accident check.");
+              schema.GetProperty("required").EnumerateArray().Select(e => e.GetString()).SequenceEqual(["issue", "reason"]) &&
+              fields.EnumerateObject().Count() == 2 && fields.GetProperty("reason").GetProperty("type").GetString() == "string" &&
+              fields.GetProperty("issue").GetProperty("enum").EnumerateArray().Select(e => e.GetString())
+                  .SequenceEqual(["none", "obstruction", "accidental_framing"]),
+            "Ask the general model only for an accident classification and its supporting evidence.");
     }
 
     private sealed class FakeLlama : HttpMessageHandler
     {
         public bool CheckedHealth, Vision = true;
         public string Finish = "stop";
-        public string Answer = """{"cue":"none","up":"unknown","issue":"none","reason":""}""";
+        public string Answer = """{"issue":"none","reason":""}""";
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -216,7 +216,7 @@ internal static class VisionTests
         public int Pulls, Chats;
         public bool ProgressSeen, CloudAlias;
         public CancellationTokenSource? CancelOnChat;
-        public string Answer = """{"cue":"none","up":"unknown","issue":"obstruction","reason":"Finger blocking the lens."}""";
+        public string Answer = """{"issue":"obstruction","reason":"Finger blocking the lens."}""";
 
         public void Report(string value) => ProgressSeen |= value.Contains("MB");
 

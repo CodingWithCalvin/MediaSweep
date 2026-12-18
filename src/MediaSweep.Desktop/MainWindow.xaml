@@ -153,7 +153,10 @@
                       <TextBlock Text="2 · Scan options" Style="{StaticResource Section}"/>
                       <CheckBox x:Name="IncludeVideos" Content="Include videos" IsChecked="True"/>
                       <CheckBox x:Name="IncludeCloud" Content="Download and scan cloud-only files" Margin="0,6"/>
-                      <CheckBox x:Name="UseVision" Content="AI review for this scan"/>
+                      <CheckBox x:Name="CheckRotation" Content="Check photo rotation"/>
+                      <TextBlock Style="{StaticResource Hint}" Margin="32,5,0,0"
+                                 Text="A built-in model checks rotation on this PC, even with AI review off."/>
+                      <CheckBox x:Name="UseVision" Content="AI review for this scan" Margin="0,10,0,0"/>
                       <TextBlock x:Name="ModelHint" Style="{StaticResource Hint}" Margin="32,5,0,0"/>
                     </StackPanel>
                   </Border>
@@ -208,10 +211,12 @@
           <DockPanel x:Name="ResultsPage" Visibility="Collapsed">
             <StackPanel DockPanel.Dock="Top">
               <UniformGrid Rows="1" Margin="0,0,-8,12">
-                <Border Style="{StaticResource Stat}"><TextBlock x:Name="TotalStat"/></Border>
-                <Border Style="{StaticResource Stat}"><TextBlock x:Name="ExactStat" Foreground="#A6CFFF"/></Border>
-                <Border Style="{StaticResource Stat}"><TextBlock x:Name="SimilarStat"/></Border>
-                <Border Style="{StaticResource Stat}"><TextBlock x:Name="JunkStat" Foreground="#F9CA7C"/></Border>
+                <Border Style="{StaticResource Stat}"><TextBlock x:Name="TotalStat" TextWrapping="Wrap" VerticalAlignment="Center"/></Border>
+                <Border Style="{StaticResource Stat}"><TextBlock x:Name="ExactStat" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="#A6CFFF"/></Border>
+                <Border Style="{StaticResource Stat}"><TextBlock x:Name="SimilarStat" TextWrapping="Wrap" VerticalAlignment="Center"/></Border>
+                <Border Style="{StaticResource Stat}"><TextBlock x:Name="JunkStat" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="#F9CA7C"/></Border>
+                <Button x:Name="RotationStat" Click="ShowFlags" Padding="10,6"
+                        Foreground="#A6CFFF" HorizontalContentAlignment="Left"/>
                 <Button x:Name="FlagStat" Click="ShowFlags" Visibility="Collapsed" Padding="10,6"
                         Foreground="#A6CFFF" HorizontalContentAlignment="Left" ToolTip="Show photos flagged by the model"/>
               </UniformGrid>
@@ -280,7 +285,8 @@
                     <DataGridTextColumn Header="Finding" Binding="{Binding Verdict}" Width="135" ElementStyle="{StaticResource CellText}"/>
                   </DataGrid.Columns>
                 </DataGrid>
-                <TextBlock x:Name="NoMatches" Style="{StaticResource Hint}" Text="No matching files." HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <TextBlock x:Name="NoMatches" Style="{StaticResource Hint}" Margin="20,36,20,0" TextAlignment="Center"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
               </Grid>
               <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Center" Background="Transparent"/>
               <Border Grid.Column="2" Style="{StaticResource Card}" Margin="0" Padding="14">

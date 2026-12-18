@@ -43,19 +43,25 @@ public partial class MainWindow
         var data = review.Data;
         int junk = review.JunkFiles((int)Threshold.Value).Count();
         int flags = review.ModelFlags.Count();
+        int rotations = review.Rotations.Count();
         JunkStat.Text = $"{junk:N0} likely junk";
+        var rotationChecked = _run?.CheckRotation == true || rotations > 0;
+        RotationStat.Content = rotationChecked ? $"{rotations:N0} to rotate  →" : "Rotation off  →";
+        RotationStat.ToolTip = rotationChecked ? "Review photos that may be sideways or upside down." :
+            "Choose Scan again and enable Check photo rotation.";
         FlagStat.Visibility = Visible(_run?.Vision == true || flags > 0);
         FlagStat.Content = $"{flags:N0} AI {(flags == 1 ? "flag" : "flags")}  →";
         string[] labels = ["Exact duplicates", "Similar photos", "Similar videos", "Likely junk", "AI flags",
-            "Not junk", "Processed", "Unreadable", "All files"];
+            "Not junk", "Processed", "Unreadable", "All files", "Needs rotation"];
         int[] counts = [data.Exact.Count, data.Similar.Count, data.Videos.Count, junk, flags,
-            review.WithState(ReviewState.NotJunk).Count(), review.WithState(ReviewState.Processed).Count(), data.Errors.Count, data.Files.Count];
+            review.WithState(ReviewState.NotJunk).Count(), review.WithState(ReviewState.Processed).Count(),
+            data.Errors.Count, data.Files.Count, rotations];
         int selected = Filter.SelectedIndex;
-        if (selected < 0) selected = Array.FindIndex(counts, n => n > 0);
+        if (selected < 0) selected = (int)review.DefaultCategory(_run?.CheckRotation == true, (int)Threshold.Value);
         _updating = true;
         Filter.Items.Clear();
         for (int i = 0; i < labels.Length; i++) Filter.Items.Add($"{labels[i]}  ({counts[i]:N0})");
-        Filter.SelectedIndex = selected < 0 ? (int)Category.All : selected;
+        Filter.SelectedIndex = selected;
         _updating = false;
     }
 
@@ -66,7 +72,7 @@ public partial class MainWindow
     private void ShowFlags(object sender, RoutedEventArgs e)
     {
         Search.Clear();
-        Filter.SelectedIndex = (int)Category.Model;
+        Filter.SelectedIndex = (int)(sender == RotationStat ? Category.Rotation : Category.Model);
     }
 
     private void FilterResults(object sender, RoutedEventArgs e)
@@ -81,16 +87,34 @@ public partial class MainWindow
         if (_review is null) return;
         var category = (Category)Filter.SelectedIndex;
         JunkFilter.Visibility = Visible(category == Category.Junk);
-        var rows = _review.Rows(category, Search.Text.Trim(), (int)Threshold.Value);
+        Filter.ToolTip = category == Category.Rotation && _run?.CheckRotation != true
+            ? "This scan did not use the built-in rotation check." : null;
+        var search = Search.Text.Trim();
+        var rows = _review.Rows(category, search, (int)Threshold.Value);
         GridResults.ItemsSource = rows;
         NoMatches.Visibility = Visible(rows.Count == 0);
+        if (rows.Count == 0)
+        {
+            NoMatches.Text = category switch
+            {
+                _ when search.Length > 0 => "No files match your search in this category.",
+                Category.Rotation when _run?.CheckRotation != true =>
+                    "This scan did not use the built-in rotation check. Choose Scan again and enable Check photo rotation.",
+                Category.Rotation => "No pending rotation suggestions. To check a photo yourself, choose All files and then Edit photo.",
+                Category.NotJunk => "No files marked as not junk.",
+                Category.Processed => "No photos marked as processed.",
+                Category.All => "This scan found no media files.",
+                _ => "No active findings in this category."
+            };
+        }
         if (rows.Count > 0)
         {
             GridResults.SelectedIndex = Math.Clamp(index, 0, rows.Count - 1);
             GridResults.ScrollIntoView(GridResults.SelectedItem);
         }
         DetailPanel.Visibility = Visible(rows.Count > 0);
-        PickShown.Visibility = Visible(category is not (Category.All or Category.Errors or Category.NotJunk or Category.Processed));
+        EditButton.Content = category == Category.Rotation ? "Rotate photo…" : "Edit photo";
+        PickShown.Visibility = Visible(category is Category.Exact or Category.Photos or Category.Videos or Category.Junk or Category.Model);
         PickShown.Content = category is Category.Junk or Category.Model ? "Select shown" : "Select suggested";
         PickShown.IsEnabled = rows.Any(r => r.CanSelect && (r.Suggested || category is Category.Junk or Category.Model));
         UpdateCount();
@@ -132,6 +156,12 @@ public partial class MainWindow
     {
         if (_busy || _review is null || _run is null || GridResults.SelectedItem is not ResultRow { CanEdit: true } row) return;
         var editor = new PhotoEditor(row.File) { Owner = this };
+        if (row.NotJunk)
+        {
+            // Saving a copy must not replace a dismissal with a different, reversible decision.
+            editor.ProcessOriginal.IsChecked = false;
+            editor.ProcessOriginal.Visibility = Visibility.Collapsed;
+        }
         if (editor.ShowDialog() != true) return;
         SaveDecision(row, editor.MarkProcessed ? ReviewState.Processed : row.Decision.State, editor.SavedPath);
     }
@@ -178,7 +208,7 @@ public partial class MainWindow
 
     private void SelectShown(object sender, RoutedEventArgs e)
     {
-        if (_review is null) return;
+        if (_review is null || (Category)Filter.SelectedIndex == Category.Rotation) return;
         bool all = (Category)Filter.SelectedIndex is Category.Junk or Category.Model;
         foreach (ResultRow row in GridResults.Items)
             if (row.CanSelect && (all || row.Suggested)) _review.Selection.Add(row.File.Id);

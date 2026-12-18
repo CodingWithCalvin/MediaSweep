@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace MediaSweep;
 
@@ -10,7 +11,7 @@ public static class ReportWriter
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
     // The desktop history includes every file (including Live Photo companions) and its
@@ -34,10 +35,26 @@ public static class ReportWriter
         var exact = r.Exact.Select(g => new GroupDto(Id(g.Keep), g.Items.Select(i => new MemberDto(Id(i), null, null)).ToList(), g.Wasted)).ToList();
         var similar = r.SimilarPhotos.Select(g => new GroupDto(Id(g.Keep), g.Items.Select(i => new MemberDto(Id(i.Item), i.Distance, i.ColorDistance)).ToList(), 0)).ToList();
         var videos = r.SimilarVideos.Select(g => new GroupDto(Id(g.Keep), g.Items.Select(i => new MemberDto(Id(i.Item), i.Distance, i.ColorDistance)).ToList(), 0)).ToList();
-        var junk = r.Junk.Select(Id).ToList();
+        // Desktop history retains the original scores for undo. A standalone report captures
+        // the decisions in force at scan time, including companions outside its visible tiles.
+        bool Resolved(MediaInfo m) => !includeAll && m.ReviewResolved;
+        var junk = r.Junk.Where(m => !Resolved(m)).Select(Id).ToList();
         var errors = r.Errors.Select(e => new ErrorDto(e.Path, e.Error!)).ToList();
+        var protectedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var m in r.All)
-            if (includeAll || m.Review is { Flagged: true }) Id(m);
+        {
+            if (Resolved(m))
+            {
+                protectedPaths.Add(m.Path);
+                if (m.LivePhotoImage is { } image) protectedPaths.Add(image);
+                if (m.LivePhotoVideo is { } video) protectedPaths.Add(video);
+            }
+            else if (includeAll || m.Review is { Flagged: true }) Id(m);
+        }
+
+        bool Protected(MediaInfo m) => protectedPaths.Count > 0 && (protectedPaths.Contains(m.Path) ||
+            m.LivePhotoVideo is { } clip && protectedPaths.Contains(clip) ||
+            m.LivePhotoImage is { } photo && protectedPaths.Contains(photo));
 
         var dtos = files.Select((m, i) => new FileDto(
             Id: i,
@@ -52,12 +69,12 @@ public static class ReportWriter
             Taken: (m.TakenAt ?? m.Modified.ToLocalTime()).ToString("yyyy-MM-dd HH:mm"),
             Dur: Math.Round(m.DurationSec, 1),
             Sharp: m.Kind == MediaKind.Image ? m.Quality?.Sharpness : null,
-            Junk: m.Junk?.Score ?? 0,
-            Reasons: m.Junk?.Reasons ?? [],
+            Junk: Resolved(m) ? 0 : m.Junk?.Score ?? 0,
+            Reasons: Resolved(m) ? [] : m.Junk?.Reasons ?? [],
             Companion: m.Kind == MediaKind.Image ? m.LivePhotoVideo : null,
             Live: m.LivePhotoImage is not null || m.LivePhotoVideo is not null,
             MTimeTicks: includeAll ? m.MTimeTicks : null,
-            Review: m.Review)).ToList();
+            Review: Resolved(m) ? null : m.Review) { MoveProtected = Protected(m) }).ToList();
 
         var all = r.All;
         return new ReportDto(
@@ -176,7 +193,11 @@ public static class ReportWriter
         string? Companion,
         bool Live,
         long? MTimeTicks,
-        PhotoReview? Review);
+        PhotoReview? Review)
+    {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool MoveProtected { get; init; }
+    }
 
     public sealed record GroupDto(int Keep, List<MemberDto> Items, long Wasted);
 

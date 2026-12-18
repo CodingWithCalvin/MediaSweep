@@ -97,6 +97,7 @@ public partial class MainWindow : Window
         Sources.Text = run?.Library ?? "";
         IncludeVideos.IsChecked = run?.Videos ?? true;
         IncludeCloud.IsChecked = run?.Cloud ?? false;
+        CheckRotation.IsChecked = run?.Options.CheckRotation ?? true;
         UseVision.IsChecked = run?.Vision ?? false;
         UpdateHeader();
         ShowPage(SetupPage);
@@ -109,7 +110,7 @@ public partial class MainWindow : Window
             (VideoAnalyzer.TryCreate(null) is null ? "Videos · exact matches only" : "Video analysis available") +
             "\n" + (_preferences.ModelName ?? "No model selected");
         ModelHint.Text = _preferences.ModelName is null ? "Choose a local vision model in Settings to use AI review." :
-            $"{_preferences.ModelName} checks framing, lens obstructions and orientation. This can add time.";
+            $"{_preferences.ModelName} checks framing and lens obstructions. This can add time.";
     }
 
     private void UpdateHeader()
@@ -134,6 +135,7 @@ public partial class MainWindow : Window
         Sources.Text = _run.Library;
         IncludeVideos.IsChecked = _run.Videos;
         IncludeCloud.IsChecked = _run.Cloud;
+        CheckRotation.IsChecked = _run.CheckRotation;
         UseVision.IsChecked = _run.Vision;
         ActivityLog.Text = string.Join(Environment.NewLine, _run.Activity);
         Stage.Text = _run.Status;
@@ -142,7 +144,8 @@ public partial class MainWindow : Window
         Meter.Value = _run.Ready ? 1 : 0;
         CancelScan.Visibility = SkipVision.Visibility = Visibility.Collapsed;
         StatusText.Text = $"{_run.Status}   ·   {_run.Date}   ·   " +
-            (_run.Vision ? _run.Warning is null ? "AI review on" : "AI review incomplete" : "AI review off");
+            (_run.CheckRotation ? "Rotation check on   ·   " : "") +
+            (_run.Vision ? "AI review on" : "AI review off") + (_run.Warning is null ? "" : "   ·   See warnings");
     }
 
     private void ToggleComplete(object sender, RoutedEventArgs e)
@@ -207,7 +210,8 @@ public partial class MainWindow : Window
             var name = ScanName.Text.Trim();
             if (name.Length == 0) name = new DirectoryInfo(roots[0]).Name;
             var run = new Run(Guid.NewGuid().ToString("N"), name, roots, IncludeVideos.IsChecked == true,
-                IncludeCloud.IsChecked == true, UseVision.IsChecked == true, _preferences, DateTimeOffset.Now);
+                IncludeCloud.IsChecked == true, UseVision.IsChecked == true,
+                _preferences with { CheckRotation = CheckRotation.IsChecked == true }, DateTimeOffset.Now);
             SetBusy(true);
             _run = run;
             SetReview(null);

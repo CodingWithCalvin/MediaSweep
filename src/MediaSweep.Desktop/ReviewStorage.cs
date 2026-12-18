@@ -7,6 +7,30 @@ namespace MediaSweep.Desktop;
 
 internal sealed partial class ScanDatabase
 {
+    // Use the same version key as LoadReview, before the models and standalone reports run.
+    public int ApplyDecisions(List<MediaInfo> files, CancellationToken ct)
+    {
+        using var db = OpenConnection();
+        using var cmd = Sql(db, null, """
+            SELECT path_key,size,mtime_ticks FROM file_decisions WHERE state IN ('NotJunk','Processed')
+            """);
+        using var rows = cmd.ExecuteReader();
+        var resolved = new HashSet<(string Path, long Size, long Modified)>();
+        while (rows.Read())
+        {
+            ct.ThrowIfCancellationRequested();
+            resolved.Add((rows.GetString(0), rows.GetInt64(1), rows.GetInt64(2)));
+        }
+        int count = 0;
+        foreach (var file in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            file.ReviewResolved = resolved.Count > 0 && resolved.Contains((file.Path.ToUpperInvariant(), file.Size, file.MTimeTicks));
+            if (file.ReviewResolved) count++;
+        }
+        return count;
+    }
+
     private static void SaveReport(SqliteConnection db, SqliteTransaction tx, string runId, ReportDto report)
     {
         // The summary and ordered duplicate groups are immutable. File rows can be joined
