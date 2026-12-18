@@ -1,15 +1,18 @@
 using Microsoft.Win32;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 
 namespace MediaSweep.Desktop;
 
 public partial class MainWindow : Window
 {
     private readonly ScanStore _store;
+    private readonly ListCollectionView _historyView;
     private readonly LocalVision _vision = new();
     private Preferences _preferences = new();
     private Run? _run;
@@ -17,6 +20,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _cancel, _skip;
     private bool _busy, _updating;
     private FrameworkElement _page = null!;
+    internal ObservableCollection<Run> Runs { get; }
 
     internal MainWindow(ScanStore store)
     {
@@ -28,11 +32,20 @@ public partial class MainWindow : Window
         Version.Text = "MEDIASWEEP   /   " + typeof(App).Assembly.GetName().Version?.ToString(3);
         try { _preferences = store.LoadPreferences(); }
         catch (Exception ex) { Alert("Using default settings.\n\n" + ex.Message); }
-        var history = store.History(out int unreadable);
-        foreach (var run in history) History.Items.Add(run);
+        Runs = new(store.History(out int unreadable));
+        _historyView = new ListCollectionView(Runs)
+        {
+            Filter = item => ShowArchived.IsChecked == true || !((Run)item).Completed,
+            SortDescriptions =
+            {
+                new(nameof(Run.Completed), ListSortDirection.Descending),
+                new(nameof(Run.Started), ListSortDirection.Descending)
+            }
+        };
+        History.ItemsSource = _historyView;
         Setup(null);
         if (unreadable > 0) StatusText.Text = $"Could not load {unreadable} saved records. Original files remain in {_store.Root}.";
-        else if (History.HasItems) History.SelectedIndex = 0;
+        else if (History.Items.Count > 0) History.SelectedIndex = 0;
     }
 
     private static Visibility Visible(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
@@ -79,8 +92,9 @@ public partial class MainWindow : Window
     private void SetBusy(bool busy)
     {
         _busy = busy;
-        NewButton.IsEnabled = History.IsEnabled = SettingsButton.IsEnabled = !busy;
-        Tabs.IsEnabled = RunButtons.IsEnabled = SetupPage.IsEnabled = MovesPage.IsEnabled = !busy;
+        NewButton.IsEnabled = History.IsEnabled = ShowArchived.IsEnabled = SettingsButton.IsEnabled = !busy;
+        Tabs.IsEnabled = RunButtons.IsEnabled = DeleteButton.IsEnabled = !busy;
+        SetupPage.IsEnabled = ResultsPage.IsEnabled = MovesPage.IsEnabled = !busy;
         SaveButton.IsEnabled = BackButton.IsEnabled = ModelButtons.IsEnabled = Models.IsEnabled = !busy;
         EngineChoice.IsEnabled = !busy;
     }
@@ -113,17 +127,60 @@ public partial class MainWindow : Window
             $"{_preferences.ModelName} checks framing and lens obstructions. This can add time.";
     }
 
+    private void UpdateHistoryHeader()
+    {
+        int archived = Runs.Count(run => run.Completed);
+        ShowArchived.Content = $"Show archived ({archived:N0})";
+        ShowArchived.Visibility = Visible(archived > 0);
+        NoHistory.Visibility = Visible(History.Items.Count == 0);
+        NoHistory.Text = archived > 0 ? "All scans are archived. Choose Show archived to see them." :
+            "Your scans will appear here.";
+    }
+
+    private void ChangeArchivedVisibility(object sender, RoutedEventArgs e)
+    {
+        if (_updating) return;
+        RefreshHistory();
+        if (_run is null && _page == SetupPage)
+            StatusText.Text = ShowArchived.IsChecked == true
+                ? "Archived scans appear first. Select one to view its results or reopen it."
+                : "Ready to scan";
+    }
+
+    private void RefreshHistory(bool hideArchived = false)
+    {
+        _updating = true;
+        try
+        {
+            if (hideArchived || !Runs.Any(run => run.Completed)) ShowArchived.IsChecked = false;
+            // The checkbox and run status change outside the collection. Refresh the view
+            // itself so WPF reevaluates its filter instead of just redrawing existing rows.
+            _historyView.Refresh();
+            History.SelectedItem = _run is not null && _historyView.Contains(_run) ? _run : null;
+        }
+        finally { _updating = false; }
+
+        if (_run is not null && History.SelectedItem is null)
+        {
+            Setup(null);
+            return;
+        }
+        UpdateHistoryHeader();
+        if (ShowArchived.IsChecked == true && History.Items.Count > 0) History.ScrollIntoView(History.Items[0]);
+        else if (_run is not null) History.ScrollIntoView(_run);
+    }
+
     private void UpdateHeader()
     {
-        NoHistory.Visibility = Visible(!History.HasItems);
+        UpdateHistoryHeader();
         TitleText.Text = _run?.Name ?? "New scan";
         SourceText.Text = _run is null ? "Photos and videos" : string.Join("   ·   ", _run.Roots);
-        RunButtons.Visibility = Visible(_run is not null);
+        RunButtons.Visibility = DeleteButton.Visibility = Visible(_run is not null);
         FolderButton.Visibility = ReportButton.Visibility = Visible(_run?.Ready == true);
         CompleteButton.Visibility = Visible(_run?.Ready == true && _review is not null);
-        CompleteButton.Content = _run?.Completed == true ? "Reopen scan" : "Mark complete";
-        CompleteButton.ToolTip = _run?.Completed == true ? "Return this scan to Ready for review." :
-            "Mark the review complete in history. Files and selections stay as they are.";
+        CompleteButton.Content = _run?.Completed == true ? "Reopen scan" : "Complete & archive";
+        CompleteButton.ToolTip = _run?.Completed == true ? "Return this scan to active history for review." :
+            "Hide this scan from active history and keep its reports, selections and undo options.";
         ProgressTab.IsEnabled = _run is not null;
         ResultsTab.IsEnabled = MovesTab.IsEnabled = _review is not null;
         OverviewActivity.Text = _run is null ? "Choose a folder to find duplicates, similar shots and likely junk." :
@@ -153,10 +210,35 @@ public partial class MainWindow : Window
         if (_busy || _review is null || _run is not { Ready: true } run) return;
         try { _store.SetCompleted(run, !run.Completed); }
         catch (Exception ex) { Alert("Could not update the scan status.\n\n" + ex.Message); return; }
-        _updating = true;
-        try { History.Items.Refresh(); }
-        finally { _updating = false; }
-        UpdateHeader();
+        RefreshHistory(hideArchived: true);
+        if (run.Completed) StatusText.Text = $"Archived {run.Name}. Choose Show archived to reopen it.";
+        else UpdateHeader();
+    }
+
+    private async void DeleteScan(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _run is not { } run || run.Status == "Scanning") return;
+        SetBusy(true);
+        try
+        {
+            int pending = await Task.Run(() => _store.PendingUndoCount(run));
+            var warning = pending == 0 ? "" :
+                $"\n\nYou’ll lose Undo move for {pending:N0} {(pending == 1 ? "file" : "files")} still listed in quarantine. " +
+                "Keep the scan archived to preserve that option.";
+            if (!Confirm($"Permanently delete the scan “{run.Name}” from {run.Date}?\n\n" +
+                "This removes the scan, its reports, selections and move history. " +
+                "Your original, edited and quarantined files stay in place." + warning +
+                "\n\nThis cannot be undone.")) return;
+
+            StatusText.Text = "Deleting scan…";
+            var cleanupWarning = await Task.Run(() => _store.DeleteRun(run));
+            Runs.Remove(run);
+            RefreshHistory();
+            StatusText.Text = $"Deleted scan “{run.Name}”. All media files were kept.";
+            if (cleanupWarning is not null) Alert(cleanupWarning);
+        }
+        catch (Exception ex) { Alert("Could not delete the scan.\n\n" + ex.Message); }
+        finally { SetBusy(false); }
     }
 
     private async void OpenRun(object sender, SelectionChangedEventArgs e)
@@ -215,7 +297,7 @@ public partial class MainWindow : Window
             SetBusy(true);
             _run = run;
             SetReview(null);
-            History.Items.Insert(0, run);
+            Runs.Insert(0, run);
             History.SelectedItem = run;
             History.ScrollIntoView(run);
             UpdateHeader();
@@ -247,7 +329,7 @@ public partial class MainWindow : Window
             });
             await Task.Run(() => _store.ScanAsync(run, _vision, progress.Report, cancel.Token, skip.Token));
             _cancel = _skip = null;
-            History.Items.Refresh();
+            _historyView.Refresh();
             UpdateHeader();
             if (run.Ready)
             {

@@ -34,7 +34,7 @@ internal sealed record Run(string Id, string Name, string[] Roots, bool Videos, 
     [JsonIgnore] public bool Completed => Status == "Complete";
     [JsonIgnore] public bool CheckRotation => Options.CheckRotation == true;
     [JsonIgnore] public bool Ready => Completed || Status == "Ready for review";
-    [JsonIgnore] public string Label => Status + (Vision ? Warning is null ? "  ·  AI" : "  ·  AI partial" : "");
+    [JsonIgnore] public string Label => (Completed ? "Archived" : Status) + (Vision ? Warning is null ? "  ·  AI" : "  ·  AI partial" : "");
     [JsonIgnore] public string Date => Started.ToLocalTime().ToString("MMM d, yyyy · HH:mm:ss");
     [JsonIgnore] public string Library => string.Join(Environment.NewLine, Roots);
     public void Log(string message) => Activity.Add($"{DateTime.Now:HH:mm:ss}    {message}");
@@ -74,7 +74,7 @@ internal sealed partial class ScanStore
         if (!run.Ready) throw new InvalidOperationException("Only a finished scan can be marked complete.");
         if (run.Completed == completed) return;
         var updated = run with { Status = completed ? "Complete" : "Ready for review", Activity = [.. run.Activity] };
-        updated.Log(completed ? "Marked scan complete." : "Reopened scan for review.");
+        updated.Log(completed ? "Marked scan complete and archived it." : "Reopened scan for review.");
         Database.SaveRun(updated);
         run.Status = updated.Status;
         run.Activity.Add(updated.Activity[^1]);

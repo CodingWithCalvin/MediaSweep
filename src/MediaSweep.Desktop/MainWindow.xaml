@@ -33,6 +33,8 @@
             </StackPanel>
             <Button x:Name="NewButton" Content="+  New scan" Style="{StaticResource Primary}" Margin="0,0,0,26" Click="NewScan"/>
             <TextBlock Text="SCAN HISTORY" Foreground="#7E91AB" FontSize="10" Margin="14,0,0,10"/>
+            <CheckBox x:Name="ShowArchived" Content="Show archived" Margin="14,0,0,12" FontSize="13" Foreground="#BBD8FF"
+                      Checked="ChangeArchivedVisibility" Unchecked="ChangeArchivedVisibility"/>
           </StackPanel>
           <StackPanel DockPanel.Dock="Bottom">
             <Border BorderBrush="#2B3C51" BorderThickness="0,1,0,0" Margin="0,14"/>
@@ -101,7 +103,7 @@
             <StackPanel x:Name="RunButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
               <Button x:Name="ReportButton" Content="Open report" Click="OpenReport"/>
               <Button x:Name="FolderButton" Content="Report folder" Click="OpenFolder"/>
-              <Button x:Name="CompleteButton" Content="Mark complete" Click="ToggleComplete" Visibility="Collapsed"/>
+              <Button x:Name="CompleteButton" Content="Complete &amp; archive" Click="ToggleComplete" Visibility="Collapsed"/>
               <Button x:Name="RescanButton" Content="Scan again" Click="SetupAgain" Margin="0"/>
             </StackPanel>
             <StackPanel Margin="0,0,16,0">
@@ -110,20 +112,25 @@
                          Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,4,0,0"/>
             </StackPanel>
           </DockPanel>
-          <WrapPanel x:Name="Tabs">
-            <Button Tag="SetupPage" Click="Navigate" Style="{StaticResource WorkspaceTabActive}">
-              <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource LibraryIcon}" Margin="0,0,8,0"/><TextBlock Text="Overview &amp; setup"/></StackPanel>
-            </Button>
-            <Button x:Name="ProgressTab" Tag="ProgressPage" Click="Navigate" Style="{StaticResource WorkspaceTab}">
-              <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource ActivityIcon}" Margin="0,0,8,0"/><TextBlock Text="Progress"/></StackPanel>
-            </Button>
-            <Button x:Name="ResultsTab" Tag="ResultsPage" Click="Navigate" Style="{StaticResource WorkspaceTab}">
-              <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource ResultsIcon}" Margin="0,0,8,0"/><TextBlock Text="Results"/></StackPanel>
-            </Button>
-            <Button x:Name="MovesTab" Tag="MovesPage" Click="Navigate" Style="{StaticResource WorkspaceTab}">
-              <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource MoveIcon}" Margin="0,0,8,0"/><TextBlock Text="Move preview"/></StackPanel>
-            </Button>
-          </WrapPanel>
+          <DockPanel>
+            <Button x:Name="DeleteButton" DockPanel.Dock="Right" Content="Delete scan…" Click="DeleteScan"
+                    Margin="12,0,0,0" Padding="12,8" Foreground="#FFB5AD" Background="Transparent" BorderBrush="#67434A"
+                    ToolTip="Delete this scan and its reports. All media files stay in place."/>
+            <WrapPanel x:Name="Tabs">
+              <Button Tag="SetupPage" Click="Navigate" Style="{StaticResource WorkspaceTabActive}">
+                <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource LibraryIcon}" Margin="0,0,8,0"/><TextBlock Text="Overview &amp; setup"/></StackPanel>
+              </Button>
+              <Button x:Name="ProgressTab" Tag="ProgressPage" Click="Navigate" Style="{StaticResource WorkspaceTab}">
+                <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource ActivityIcon}" Margin="0,0,8,0"/><TextBlock Text="Progress"/></StackPanel>
+              </Button>
+              <Button x:Name="ResultsTab" Tag="ResultsPage" Click="Navigate" Style="{StaticResource WorkspaceTab}">
+                <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource ResultsIcon}" Margin="0,0,8,0"/><TextBlock Text="Results"/></StackPanel>
+              </Button>
+              <Button x:Name="MovesTab" Tag="MovesPage" Click="Navigate" Style="{StaticResource WorkspaceTab}">
+                <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource MoveIcon}" Margin="0,0,8,0"/><TextBlock Text="Move preview"/></StackPanel>
+              </Button>
+            </WrapPanel>
+          </DockPanel>
         </StackPanel>
 
         <Grid Grid.Row="1" x:Name="Pages">

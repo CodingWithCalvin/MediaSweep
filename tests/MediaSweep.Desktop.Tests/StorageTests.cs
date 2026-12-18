@@ -151,6 +151,92 @@ internal static class StorageTests
         }, analysis);
         CheckVersionUpgrade(Path.Combine(work, "version-one"), 1);
         CheckVersionUpgrade(Path.Combine(work, "version-two"), 2);
+        CheckRunDeletion(Path.Combine(work, "deletion"));
+    }
+
+    private static void CheckRunDeletion(string work)
+    {
+        var store = new ScanStore(Path.Combine(work, "history"));
+        var library = Directory.CreateDirectory(Path.Combine(work, "photos")).FullName;
+        FileDto Photo(int id)
+        {
+            var file = new FileInfo(Path.Combine(library, $"photo-{id}.jpg"));
+            File.WriteAllText(file.FullName, $"original {id}");
+            return new(id, file.FullName, file.Name, library, null, "image", file.Length, 10, 20,
+                "", 0, null, 0, [], null, false, file.LastWriteTimeUtc.Ticks, null);
+        }
+        var report = new ReportDto("2026-01-01 10:00:00", [library], new(6, 4, 8, 50), new(3, 0, 30, 0, 0, false),
+            [Photo(0), Photo(1), Photo(2)], [], [], [], [], []);
+        Run Create(string name, string status = "Ready for review")
+        {
+            var run = new Run(Guid.NewGuid().ToString("N"), name, [library], false, false, false,
+                new Preferences(), DateTimeOffset.UtcNow) { Status = status };
+            store.Database.SaveRun(run, run.Ready ? report : null);
+            return run;
+        }
+        var active = Create("Active");
+        var archived = Create("Archived", "Complete");
+        var keep = Create("Keep");
+        var unfinished = Create("Unfinished", "Scanning");
+        foreach (var invalid in new[] { unfinished, active with { Id = "invalid" } })
+        {
+            try { store.DeleteRun(invalid); }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or InvalidDataException) { continue; }
+            throw new InvalidOperationException("Reject deletion of an invalid or running scan.");
+        }
+        unfinished.Status = "Scan failed";
+        store.Database.SaveRun(unfinished);
+        Check(store.DeleteRun(unfinished) is null, "A failed scan can be removed without a report or folder.");
+
+        store.SetNotJunk(active, store.Open(active), 0, true);
+        store.Database.SaveFindings(new() { ["model/preview"] = new(true, "Mostly white.") });
+        var cache = store.Database.LoadAnalysis();
+        var photo = report.Files[0];
+        cache.Record(new MediaInfo { Path = photo.Path, Size = photo.Size, MTimeTicks = photo.MTimeTicks!.Value,
+            Analyzed = true, FullHash = "preserved" });
+        cache.Save();
+        store.SaveSelection(keep, [1]);
+        store.SaveSelection(archived, [1]);
+        store.SaveSelection(active, [1, 2]);
+        var batch = store.Move(active, store.Open(active).SelectedFiles(), Path.Combine(work, "quarantine"));
+        var manifest = File.ReadAllText(batch.Manifest);
+        File.WriteAllText(report.Files[2].Path, "replacement");
+        var pending = store.Undo(active, batch.Id).Entries.Single(e => !e.Restored);
+        Check(store.PendingUndoCount(active) == 1 && store.PendingUndoCount(archived) == 0,
+            "Only outstanding moves in the selected scan count toward the deletion warning.");
+
+        string[] Reports(Run run)
+        {
+            var folder = Directory.CreateDirectory(store.Folder(run)).FullName;
+            string[] names = ["report.html", "analysis.csv", FileScanner.ReportMarker];
+            var paths = names.Select(name => Path.Combine(folder, name)).ToArray();
+            foreach (var path in paths) File.WriteAllText(path, run.Name);
+            return paths;
+        }
+        var generated = Reports(active).Concat(Reports(archived)).ToArray();
+        var retained = Reports(keep);
+        var backup = Path.Combine(store.Folder(active), "run.json");
+        var nested = Path.Combine(Directory.CreateDirectory(Path.Combine(store.Folder(active), "notes")).FullName, "report.html");
+        File.WriteAllText(backup, "legacy");
+        File.WriteAllText(nested, "personal");
+        Check(store.DeleteRun(active) is null && store.DeleteRun(archived) is null,
+            "Removing active and completed scans should tolerate unrelated files.");
+        var reopened = new ScanStore(store.Root);
+        var remaining = reopened.Open(keep);
+        Check(reopened.History(out _).Single().Id == keep.Id && reopened.Moves(active).Count == 0 &&
+              remaining.Selection.SetEquals([1]) && remaining.WithState(ReviewState.NotJunk).Single() == 0 &&
+              reopened.Database.LoadAnalysis().Read([library], default).Single().FullHash == "preserved" &&
+              reopened.Database.LoadFindings("model")["model/preview"].Flagged,
+            "Delete only the chosen scans and their journals, preserving shared decisions, caches and other selections.");
+        Check(!generated.Any(File.Exists) && retained.All(File.Exists) && File.ReadAllText(backup) == "legacy" &&
+              File.ReadAllText(nested) == "personal", "Remove only generated files directly inside the deleted scans' folders.");
+        Check(File.ReadAllText(report.Files[0].Path) == "original 0" && File.ReadAllText(report.Files[1].Path) == "original 1" &&
+              File.ReadAllText(report.Files[2].Path) == "replacement" && File.ReadAllText(pending.To) == "original 2" &&
+              File.ReadAllText(batch.Manifest) == manifest, "Preserve originals, restored files, quarantined files and the manifest.");
+        using var db = reopened.Database.OpenConnection();
+        using var query = db.CreateCommand();
+        query.CommandText = "PRAGMA foreign_key_check";
+        Check(query.ExecuteScalar() is null, "Deleting history must leave no orphan report, selection or move records.");
     }
 
     private static void CheckDismissedRuns(string root, ReportDto report)

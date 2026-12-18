@@ -157,14 +157,14 @@ internal static class WindowTests
             var sample = scan with { Id = Guid.NewGuid().ToString("N"), Name = "Review", Warning = null, Started = DateTimeOffset.Now };
             store.Database.SaveRun(sample, report);
             Click(window.NewButton);
-            window.History.Items.Insert(0, sample);
+            window.Runs.Insert(0, sample);
             window.History.SelectedIndex = 0;
             for (var i = 0; i < 60 && !window.RunButtons.IsEnabled; i++) await Task.Delay(100);
             Click(window.FlagStat);
             for (var i = 0; i < 60 && window.DetailPreview.Source is null; i++) await Task.Delay(100);
             await Capture("flag-reason");
             if (!window.FlagStat.IsVisible || !window.FlagPanel.IsVisible || window.FlagReason.Text != reason || !window.EditButton.IsVisible ||
-                !window.ProcessButton.IsVisible || !window.CompleteButton.IsVisible)
+                !window.ProcessButton.IsVisible || !window.CompleteButton.IsVisible || !window.DeleteButton.IsVisible)
                 throw new Exception("Show the model's reason and review actions on flagged photos.");
             var editor = new PhotoEditor(flagged)
             {
@@ -191,11 +191,50 @@ internal static class WindowTests
             if (window.GridResults.HasItems) throw new Exception("Processed photo remained flagged.");
             window.Filter.SelectedIndex = (int)Category.Processed;
             Click(window.CompleteButton);
-            if (!store.History(out _).First().Completed || window.GridResults.SelectedItem is not ResultRow { Processed: true })
-                throw new Exception("Completing a scan must retain access to processed photos.");
+            if (!store.History(out _).Single(r => r.Id == sample.Id).Completed ||
+                window.History.Items.OfType<Run>().Any(r => r.Id == sample.Id) ||
+                window.History.SelectedIndex != -1 || !window.SetupPage.IsVisible || window.ShowArchived.IsChecked != false ||
+                window.DeleteButton.IsVisible)
+                throw new Exception("Completing a scan must hide it and return to setup without opening a neighboring scan.");
+
+            async Task OpenHistoryAsync(string id)
+            {
+                window.History.SelectedItem = window.History.Items.OfType<Run>().Single(r => r.Id == id);
+                for (var i = 0; i < 60 && !window.RunButtons.IsEnabled; i++) await Task.Delay(100);
+                if (!window.RunButtons.IsEnabled || !window.ResultsPage.IsVisible)
+                    throw new Exception("The selected scan did not finish opening.");
+            }
+
+            // An older archived scan should appear above a newer, active scan.
+            await OpenHistoryAsync(window.History.Items.OfType<Run>().Single(r => r.Id != scan.Id).Id);
             Click(window.CompleteButton);
+            await OpenHistoryAsync(scan.Id);
+            window.ShowArchived.IsChecked = true;
+            if (!window.History.Items.OfType<Run>().Select(r => r.Completed).SequenceEqual([true, true, false]) ||
+                window.History.SelectedItem is not Run selected || selected.Id != scan.Id || !window.ResultsPage.IsVisible)
+                throw new Exception("Show archived must put completed scans first and retain the active review.");
+            window.ShowArchived.IsChecked = false;
+            if (window.History.Items.Count != 1 || window.History.SelectedIndex != 0)
+                throw new Exception("Hiding archived scans must retain the selected active scan.");
+
+            Click(window.CompleteButton);
+            if (window.History.Items.Count != 0 || !window.NoHistory.IsVisible || !window.ShowArchived.IsVisible)
+                throw new Exception("The archive must remain accessible after completing the last active scan.");
+            window.ShowArchived.IsChecked = true;
+            if (window.History.Items.Count != 3 || window.NoHistory.IsVisible || window.History.SelectedIndex != -1)
+                throw new Exception("Show archived must repopulate empty history without opening a scan.");
+            await OpenHistoryAsync(sample.Id);
+            window.Filter.SelectedIndex = (int)Category.Processed;
+            if (!window.DeleteButton.IsVisible || window.GridResults.SelectedItem is not ResultRow { Processed: true } processed ||
+                processed.File.Id != summer.Id)
+                throw new Exception("The archived scan lost the processed photo.");
+            Click(window.CompleteButton);
+            if (window.ShowArchived.IsChecked != false || window.History.Items.OfType<Run>().Any(r => r.Completed) ||
+                window.History.SelectedItem is not Run current || current.Id != sample.Id || !window.ResultsPage.IsVisible ||
+                window.Filter.SelectedIndex != (int)Category.Processed || window.GridResults.SelectedItem is not ResultRow { Processed: true })
+                throw new Exception("Reopening must hide other archived scans and keep the current review selected.");
             Click(window.ProcessButton);
-            if (store.History(out _).First().Completed || !store.Open(sample).ModelFlags.Any())
+            if (store.History(out _).Single(r => r.Id == sample.Id).Completed || !store.Open(sample).ModelFlags.Any())
                 throw new Exception("Reopen the scan and return the photo to its review queue.");
             Click(window.NewButton);
             if (window.UseVision.IsChecked != false) throw new Exception("AI must be opt-in.");
