@@ -7,7 +7,7 @@ namespace MediaSweep.Desktop;
 
 internal sealed partial class ScanDatabase
 {
-    private const int SchemaVersion = 2;
+    private const int SchemaVersion = 3;
     private readonly string _connectionString;
     public string DatabasePath { get; }
 
@@ -25,7 +25,7 @@ internal sealed partial class ScanDatabase
         using var version = Sql(db, tx, "PRAGMA user_version");
         var current = (long)version.ExecuteScalar()!;
         if (current == SchemaVersion) return;
-        if (current is not (0 or 1)) throw new InvalidDataException($"Unsupported MediaSweep database version {current}.");
+        if (current is not (0 or 1 or 2)) throw new InvalidDataException($"Unsupported MediaSweep database version {current}.");
 
         // Import and mark the database initialized in one commit. An interruption can safely retry.
         if (current == 0)
@@ -33,14 +33,25 @@ internal sealed partial class ScanDatabase
             using var schema = Sql(db, tx, Schema + AnalysisSchema + MoveSchema);
             schema.ExecuteNonQuery();
         }
-        // All v1 rows are existing Not junk decisions. Retain their exact file-version keys.
-        using var upgrade = Sql(db, tx, """
-            ALTER TABLE not_junk RENAME TO file_decisions;
-            ALTER TABLE file_decisions ADD COLUMN state TEXT NOT NULL DEFAULT 'NotJunk'
-                CHECK(state IN ('Pending','NotJunk','Processed'));
-            ALTER TABLE file_decisions ADD COLUMN edited_path TEXT;
+        if (current < 2)
+        {
+            // All v1 rows are existing Not junk decisions. Retain their exact file-version keys.
+            using var upgrade = Sql(db, tx, """
+                ALTER TABLE not_junk RENAME TO file_decisions;
+                ALTER TABLE file_decisions ADD COLUMN state TEXT NOT NULL DEFAULT 'NotJunk'
+                    CHECK(state IN ('Pending','NotJunk','Processed'));
+                ALTER TABLE file_decisions ADD COLUMN edited_path TEXT;
+                """);
+            upgrade.ExecuteNonQuery();
+        }
+        using var replacements = Sql(db, tx, """
+            CREATE TABLE photo_replacements (
+                path_key TEXT NOT NULL, old_size INTEGER NOT NULL, old_mtime INTEGER NOT NULL,
+                new_size INTEGER NOT NULL, new_mtime INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+                PRIMARY KEY (path_key, old_size, old_mtime)
+            ) WITHOUT ROWID;
             """);
-        upgrade.ExecuteNonQuery();
+        replacements.ExecuteNonQuery();
         if (current == 0) ImportLegacy(db, tx, root);
         using var setVersion = Sql(db, tx, $"PRAGMA user_version = {SchemaVersion}");
         setVersion.ExecuteNonQuery();

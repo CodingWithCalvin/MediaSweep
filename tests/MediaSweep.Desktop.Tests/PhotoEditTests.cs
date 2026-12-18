@@ -104,6 +104,68 @@ internal static class PhotoEditTests
         })
             File.WriteAllBytes(animated, frames.ToByteArray(MagickFormat.Gif));
         Reject<NotSupportedException>(() => upright.SaveCopy(Scanned(animated), Path.Combine(work, "flattened.png")));
+        SaveOriginal(work, source, animated);
+    }
+
+    private static void SaveOriginal(string work, string source, string animated)
+    {
+        const string captured = "2024:03:17 09:08:07";
+        var png = Scanned(source);
+        var camera = Path.Combine(work, "RotatedCamera.jpg");
+        using (var photo = new MagickImage(source))
+        {
+            var exif = new ExifProfile();
+            exif.SetValue(ExifTag.Orientation, (ushort)6);
+            exif.SetValue(ExifTag.DateTimeOriginal, captured);
+            photo.SetProfile(exif);
+            photo.Orientation = Orientation.RightTop;
+            photo.Write(camera, MagickFormat.Jpeg);
+        }
+
+        var mismatch = Path.Combine(work, "Disguised.jpg");
+        File.Copy(source, mismatch);
+        var unsupported = Path.Combine(work, "Unsupported.png");
+        File.WriteAllText(unsupported, "P3\n2 1\n255\n255 0 0 0 0 255\n");
+        var paths = Directory.GetFiles(work).ToHashSet();
+        var rotate = new PhotoEdits(QuarterTurns: 1);
+        var original = File.ReadAllBytes(source);
+        var animation = File.ReadAllBytes(animated);
+        var ppm = File.ReadAllBytes(unsupported);
+        Reject<InvalidOperationException>(() => new PhotoEdits().SaveOriginal(png));
+        Reject<NotSupportedException>(() => rotate.SaveOriginal(Scanned(mismatch)));
+        Reject<NotSupportedException>(() => rotate.SaveOriginal(Scanned(unsupported)));
+        Reject<NotSupportedException>(() => rotate.SaveOriginal(Scanned(animated)));
+        File.SetLastWriteTimeUtc(source, File.GetLastWriteTimeUtc(source).AddDays(-1));
+        Reject<IOException>(() => rotate.SaveOriginal(png));
+        Check(File.ReadAllBytes(source).SequenceEqual(original) && File.ReadAllBytes(mismatch).SequenceEqual(original) &&
+              File.ReadAllBytes(unsupported).SequenceEqual(ppm) && File.ReadAllBytes(animated).SequenceEqual(animation),
+            "Rejected edits must leave every original untouched.");
+
+        var updated = rotate.SaveOriginal(Scanned(source));
+        var current = Scanned(source);
+        using (var saved = new MagickImage(source))
+        using (var pixels = saved.GetPixels())
+            Check(updated.Size == current.Size && updated.MTimeTicks == current.MTimeTicks &&
+                  updated.Width == 1000 && updated.Height == 2000 && saved.Width == 1000 && saved.Height == 2000 &&
+                  pixels.GetPixel(500, 500).ToColor()!.R > 245 && pixels.GetPixel(500, 1500).ToColor()!.B > 245,
+                "Rotate the full-resolution PNG clockwise in place and return its new file version.");
+
+        // EXIF 6 turns the original clockwise once. The edit turns it clockwise again.
+        updated = rotate.SaveOriginal(Scanned(camera));
+        current = Scanned(camera);
+        using (var saved = new MagickImage(camera))
+        {
+            Check(saved.Width == 2000 && saved.Height == 1000 &&
+                  saved.GetExifProfile()?.GetValue(ExifTag.DateTimeOriginal)?.Value == captured,
+                "Bake the rotation into the full-size JPEG pixels and keep the capture timestamp.");
+            saved.AutoOrient();
+            using var pixels = saved.GetPixels();
+            Check(updated.Size == current.Size && updated.MTimeTicks == current.MTimeTicks &&
+                  updated.Width == 2000 && updated.Height == 1000 && saved.Width == 2000 && saved.Height == 1000 &&
+                  pixels.GetPixel(500, 500).ToColor()!.B > 240 && pixels.GetPixel(1500, 500).ToColor()!.R > 240,
+                "Apply the existing EXIF orientation and the edit exactly once when reopening the JPEG.");
+        }
+        Check(paths.SetEquals(Directory.GetFiles(work)), "Saving originals must leave no copies or temporary files.");
     }
 
     private static FileDto Scanned(string path)

@@ -267,7 +267,7 @@
                       <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                           <Grid Margin="4,6" Background="#101720">
-                            <local:MediaPreview FilePath="{Binding CurrentPath}" Duration="{Binding File.Dur}" MaxSide="180" Stretch="Uniform"/>
+                            <local:MediaPreview FilePath="{Binding CurrentPath}" Modified="{Binding File.MTimeTicks}" Duration="{Binding File.Dur}" MaxSide="180" Stretch="Uniform"/>
                           </Grid>
                         </DataTemplate>
                       </DataGridTemplateColumn.CellTemplate>
@@ -293,7 +293,7 @@
                 <Grid x:Name="DetailPanel">
                   <Grid.RowDefinitions><RowDefinition Height="2*"/><RowDefinition Height="*" MaxHeight="190"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                   <Grid Background="#0E151F">
-                    <local:MediaPreview x:Name="DetailPreview" FilePath="{Binding CurrentPath}" Duration="{Binding File.Dur}" MaxSide="1024" Stretch="Uniform"/>
+                    <local:MediaPreview x:Name="DetailPreview" FilePath="{Binding CurrentPath}" Modified="{Binding File.MTimeTicks}" Duration="{Binding File.Dur}" MaxSide="1024" Stretch="Uniform"/>
                     <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9EADC0" Text="Preview unavailable">
                       <TextBlock.Style>
                         <Style TargetType="TextBlock">

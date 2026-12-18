@@ -24,6 +24,7 @@ public partial class PhotoEditor : Window
     private Rect? _previousCrop;
 
     internal string SavedPath { get; private set; } = "";
+    internal PhotoVersion? Replacement { get; private set; }
     internal bool MarkProcessed { get; private set; }
 
     internal PhotoEditor(ReportWriter.FileDto file)
@@ -49,7 +50,7 @@ public partial class PhotoEditor : Window
         _pending?.Cancel();
         using var request = _pending = new CancellationTokenSource();
         var ct = request.Token;
-        // Crop stays interactive on the whole image and is applied only when exporting.
+        // Crop stays interactive on the whole image and is applied only when saving.
         var settings = _edits with { Crop = null };
         UpdateControls();
         try
@@ -99,17 +100,38 @@ public partial class PhotoEditor : Window
     {
         var busy = _pending is not null || _saving;
         Tools.IsEnabled = _original is not null && !_comparing && !_saving;
-        ResetButton.IsEnabled = Tools.IsEnabled && _edits != Defaults;
         OriginalButton.IsEnabled = EditedButton.IsEnabled = _original is not null && !_saving;
         ProcessOriginal.IsEnabled = _original is not null && !_saving;
         CancelButton.IsEnabled = !_saving;
         Preview.Source = _comparing ? _original : _edited;
         CropLayer.IsHitTestVisible = !busy && !_comparing && _edited is not null;
         OutputFormat.IsEnabled = _original is not null && !_saving;
-        SaveButton.IsEnabled = CropLayer.IsHitTestVisible && OutputFormat.SelectedItem is PhotoFormat;
+        UpdateSaveControls();
         Progress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         Notice.Visibility = Preview.Source is null || _saving ? Visibility.Visible : Visibility.Collapsed;
         DrawCrop();
+    }
+
+    private void UpdateSaveControls()
+    {
+        ResetButton.IsEnabled = Tools.IsEnabled && _edits != Defaults;
+        SaveButton.IsEnabled = CropLayer.IsHitTestVisible && OutputFormat.SelectedItem is PhotoFormat;
+        var restriction = ReplacementRestriction();
+        SaveOriginalButton.IsEnabled = SaveButton.IsEnabled && restriction is null;
+        SaveHint.Text = restriction ?? "Replacing the original cannot be undone.";
+    }
+
+    private string? ReplacementRestriction()
+    {
+        if (_saving) return NoticeText.Text;
+        if (_pending is not null) return "Preparing preview…";
+        if (_edited is null) return "Preview unavailable.";
+        if (_comparing) return "Choose Edited to save changes.";
+        if (_source?.Original is not { } format) return "This format can only be saved as a copy.";
+        if (!format.Matches(_file.Path)) return "The file extension does not match the image format. Save a copy.";
+        if (!Equals(OutputFormat.SelectedItem, format)) return $"Format changes require a copy. Choose {format.Name} to replace the original.";
+        if (_edits == Defaults) return "Make an edit to enable saving over the original.";
+        return null;
     }
 
     private void ChangeFormat(object sender, SelectionChangedEventArgs e)
@@ -157,8 +179,9 @@ public partial class PhotoEditor : Window
 
     private void SetCrop(Rect? crop)
     {
+        if (crop == new Rect(0, 0, 1, 1)) crop = null;
         _edits = _edits with { Crop = crop };
-        ResetButton.IsEnabled = _edits != Defaults;
+        UpdateSaveControls();
         DrawCrop();
     }
 
@@ -244,9 +267,8 @@ public partial class PhotoEditor : Window
         e.Handled = true;
     }
 
-    private async void SaveEditedCopy(object sender, RoutedEventArgs e)
+    private string? ChooseCopyPath(PhotoFormat format)
     {
-        if (OutputFormat.SelectedItem is not PhotoFormat format) return;
         var extension = format.ExtensionFor(_file.Name);
         var dialog = new SaveFileDialog
         {
@@ -266,20 +288,43 @@ public partial class PhotoEditor : Window
                 : $"Use the {extension} extension or choose a different output format in the editor.", "Save edited copy",
                 MessageBoxButton.OK, MessageBoxImage.Information);
         };
-        if (dialog.ShowDialog(this) != true) return;
+        return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+    }
+
+    private async void SavePhoto(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { IsEnabled: true } || OutputFormat.SelectedItem is not PhotoFormat format) return;
+        bool replace = sender == SaveOriginalButton;
+        string copyPath = "";
+        if (replace)
+        {
+            if (ReplacementRestriction() is not null) return;
+            var confirm = MessageBox.Show(this,
+                $"Replace the original photo?\n\n{_file.Path}\n\n" +
+                "MediaSweep will re-encode this photo at 8 bits per channel. Image quality may change and metadata may be lost.\n\n" +
+                "No backup will be created. You cannot undo this change.",
+                "Save over original", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            if (confirm != MessageBoxResult.Yes) return;
+        }
+        else
+        {
+            if (ChooseCopyPath(format) is not { } path) return;
+            copyPath = path;
+        }
 
         _saving = true;
-        NoticeText.Text = "Saving edited copy…";
+        NoticeText.Text = replace ? "Saving over original…" : "Saving edited copy…";
         UpdateControls();
         var settings = _edits;
-        var path = dialog.FileName;
         try
         {
-            await Task.Run(() => settings.SaveCopy(_file, path));
+            if (replace) Replacement = await Task.Run(() => settings.SaveOriginal(_file));
+            else await Task.Run(() => settings.SaveCopy(_file, copyPath));
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Could not save the edited copy", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, ex.Message, replace ? "Could not replace the original" : "Could not save the edited copy",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         finally
@@ -287,7 +332,7 @@ public partial class PhotoEditor : Window
             _saving = false;
             UpdateControls();
         }
-        SavedPath = path;
+        SavedPath = copyPath;
         MarkProcessed = ProcessOriginal.IsChecked == true;
         DialogResult = true;
     }

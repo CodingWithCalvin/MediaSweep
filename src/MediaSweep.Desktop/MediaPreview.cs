@@ -11,6 +11,9 @@ public sealed class MediaPreview : Image
 {
     public static readonly DependencyProperty FilePathProperty = DependencyProperty.Register(
         nameof(FilePath), typeof(string), typeof(MediaPreview), new PropertyMetadata(null, InputChanged));
+    // Editing in place changes the preview without changing its path.
+    public static readonly DependencyProperty ModifiedProperty = DependencyProperty.Register(
+        nameof(Modified), typeof(long), typeof(MediaPreview), new PropertyMetadata(0L, InputChanged));
     public static readonly DependencyProperty DurationProperty = DependencyProperty.Register(
         nameof(Duration), typeof(double), typeof(MediaPreview), new PropertyMetadata(0d, InputChanged));
     public static readonly DependencyProperty MaxSideProperty = DependencyProperty.Register(
@@ -20,6 +23,7 @@ public sealed class MediaPreview : Image
     public static readonly DependencyProperty UnavailableProperty = UnavailablePropertyKey.DependencyProperty;
 
     public string? FilePath { get => (string?)GetValue(FilePathProperty); set => SetValue(FilePathProperty, value); }
+    public long Modified { get => (long)GetValue(ModifiedProperty); set => SetValue(ModifiedProperty, value); }
     public double Duration { get => (double)GetValue(DurationProperty); set => SetValue(DurationProperty, value); }
     public int MaxSide { get => (int)GetValue(MaxSideProperty); set => SetValue(MaxSideProperty, value); }
     public bool Unavailable => (bool)GetValue(UnavailableProperty);

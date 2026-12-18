@@ -85,10 +85,19 @@ internal sealed partial class ScanStore
 
     public void SaveDecision(Run run, Review review, int id, ReviewState state, string? editedPath = null)
     {
-        var decision = new FileDecision(state, editedPath ?? review.Decisions.GetValueOrDefault(id).EditedPath);
-        Database.SaveDecision(run.Id, review.Data.Files[id], decision,
+        var previous = review.Decisions.GetValueOrDefault(id);
+        var decision = previous with { State = state, EditedPath = editedPath ?? previous.EditedPath };
+        Database.SaveDecision(run.Id, review.CurrentFile(id), decision,
             state == ReviewState.Pending ? review.Selection : review.SelectionWithout(id));
         review.SetDecision(id, decision);
+    }
+
+    public void SaveReplacement(Run run, Review review, int id, PhotoVersion replacement, ReviewState state)
+    {
+        var previous = review.CurrentFile(id);
+        // The file has already changed. Keep stale move picks disabled even if the database write fails.
+        review.SetDecision(id, new FileDecision(state, Replacement: replacement));
+        Database.SaveReplacement(run.Id, previous, replacement, state, review.Selection);
     }
 
     public async Task ScanAsync(Run run, LocalVision vision, Action<ScanProgress> progress, CancellationToken ct,

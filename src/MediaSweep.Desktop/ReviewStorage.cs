@@ -99,10 +99,12 @@ internal sealed partial class ScanDatabase
         using var files = Sql(db, null, """
             SELECT f.file_id,f.path,f.size,f.mtime_ticks,f.kind,f.width,f.height,f.taken,f.duration,
                    f.sharpness,f.junk,f.reasons,f.companion,f.live,f.model,f.flagged,f.reason,
-                   s.file_id IS NOT NULL, d.state, d.edited_path
+                   s.file_id IS NOT NULL, d.state, d.edited_path, p.new_size, p.new_mtime, p.width, p.height
             FROM report_files f
             LEFT JOIN selections s ON s.run_id=f.run_id AND s.file_id=f.file_id
-            LEFT JOIN file_decisions d ON d.path_key=path_key(f.path) AND d.size=f.size AND d.mtime_ticks=f.mtime_ticks
+            LEFT JOIN photo_replacements p ON p.path_key=path_key(f.path) AND p.old_size=f.size AND p.old_mtime=f.mtime_ticks
+            LEFT JOIN file_decisions d ON d.path_key=path_key(f.path)
+                AND d.size=COALESCE(p.new_size,f.size) AND d.mtime_ticks=COALESCE(p.new_mtime,f.mtime_ticks)
             WHERE f.run_id=$run ORDER BY f.file_id
             """, ("$run", runId));
         using var r = files.ExecuteReader();
@@ -118,8 +120,13 @@ internal sealed partial class ScanDatabase
                 r.IsDBNull(12) ? null : r.GetString(12), r.GetBoolean(13), r.GetInt64(3),
                 r.IsDBNull(14) ? null : new PhotoReview(r.GetString(14), r.GetBoolean(15), r.GetString(16))));
             if (r.GetBoolean(17)) selected?.Add(id);
-            if (!r.IsDBNull(18))
-                decisions.Add(id, new(Enum.Parse<ReviewState>(r.GetString(18)), r.IsDBNull(19) ? null : r.GetString(19)));
+            if (!r.IsDBNull(18) || !r.IsDBNull(20))
+            {
+                var state = r.IsDBNull(18) ? ReviewState.Pending : Enum.Parse<ReviewState>(r.GetString(18));
+                PhotoVersion? replacement = r.IsDBNull(20) ? null :
+                    new PhotoVersion(r.GetInt64(20), r.GetInt64(21), r.GetInt32(22), r.GetInt32(23));
+                decisions.Add(id, new(state, r.IsDBNull(19) ? null : r.GetString(19), replacement));
+            }
         }
         return (data, selected?.ToArray(), decisions);
     }
@@ -156,7 +163,14 @@ internal sealed partial class ScanDatabase
     {
         using var db = OpenConnection();
         using var tx = db.BeginTransaction();
-        using var cmd = Sql(db, tx, decision == default
+        SaveDecision(db, tx, file, decision);
+        SaveSelection(db, tx, runId, selection);
+        tx.Commit();
+    }
+
+    private static void SaveDecision(SqliteConnection db, SqliteTransaction tx, FileDto file, FileDecision decision)
+    {
+        using var cmd = Sql(db, tx, decision.State == ReviewState.Pending && decision.EditedPath is null
             ? "DELETE FROM file_decisions WHERE path_key=$path AND size=$size AND mtime_ticks=$mtime"
             : """
               INSERT INTO file_decisions(path_key,size,mtime_ticks,state,edited_path)
@@ -165,6 +179,25 @@ internal sealed partial class ScanDatabase
               """, ("$path", file.Path.ToUpperInvariant()), ("$size", file.Size), ("$mtime", file.MTimeTicks),
             ("$state", decision.State.ToString()), ("$edit", decision.EditedPath));
         cmd.ExecuteNonQuery();
+    }
+
+    public void SaveReplacement(string runId, FileDto previous, PhotoVersion replacement, ReviewState state,
+        IEnumerable<int> selection)
+    {
+        using var db = OpenConnection();
+        using var tx = db.BeginTransaction();
+        // Keep every earlier snapshot one join away from the latest edit, even after repeated saves.
+        using var update = Sql(db, tx, """
+            UPDATE photo_replacements SET new_size=$size, new_mtime=$mtime, width=$width, height=$height
+            WHERE path_key=$path AND new_size=$oldSize AND new_mtime=$oldMtime;
+            INSERT OR REPLACE INTO photo_replacements(path_key,old_size,old_mtime,new_size,new_mtime,width,height)
+            VALUES($path,$oldSize,$oldMtime,$size,$mtime,$width,$height);
+            DELETE FROM analysis_cache WHERE path=$path;
+            """, ("$path", previous.Path.ToUpperInvariant()), ("$oldSize", previous.Size), ("$oldMtime", previous.MTimeTicks),
+            ("$size", replacement.Size), ("$mtime", replacement.MTimeTicks), ("$width", replacement.Width), ("$height", replacement.Height));
+        update.ExecuteNonQuery();
+        var current = previous with { Size = replacement.Size, MTimeTicks = replacement.MTimeTicks };
+        SaveDecision(db, tx, current, new FileDecision(state));
         SaveSelection(db, tx, runId, selection);
         tx.Commit();
     }

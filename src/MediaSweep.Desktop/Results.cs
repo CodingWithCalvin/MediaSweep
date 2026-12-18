@@ -163,7 +163,26 @@ public partial class MainWindow
             editor.ProcessOriginal.Visibility = Visibility.Collapsed;
         }
         if (editor.ShowDialog() != true) return;
-        SaveDecision(row, editor.MarkProcessed ? ReviewState.Processed : row.Decision.State, editor.SavedPath);
+        var state = editor.MarkProcessed ? ReviewState.Processed : row.Decision.State;
+        if (editor.Replacement is not { } replacement)
+        {
+            SaveDecision(row, state, editor.SavedPath);
+            return;
+        }
+
+        int index = GridResults.SelectedIndex;
+        try
+        {
+            _store.SaveReplacement(_run, _review, row.File.Id, replacement, state);
+            StatusText.Text = $"Saved over {row.File.Name}." +
+                (state == ReviewState.Processed ? " Marked as processed." : "");
+        }
+        catch (Exception ex)
+        {
+            Alert($"Saved over {row.File.Name}, but the scan history could not be updated. Scan again before moving files.\n\n{ex.Message}");
+        }
+        RefreshFilters(_review);
+        RefreshRows(index);
     }
 
     private void SaveDecision(ResultRow row, ReviewState state, string? editedPath = null)

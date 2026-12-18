@@ -5,7 +5,7 @@ namespace MediaSweep.Desktop;
 
 internal enum Category { Exact, Photos, Videos, Junk, Model, NotJunk, Processed, Errors, All, Rotation }
 internal enum ReviewState { Pending, NotJunk, Processed }
-internal readonly record struct FileDecision(ReviewState State, string? EditedPath = null);
+internal readonly record struct FileDecision(ReviewState State, string? EditedPath = null, PhotoVersion? Replacement = null);
 
 internal sealed record ResultRow(FileDto File, string CurrentPath, string Verdict, string Detail, bool Suggested,
     bool Selected, bool CanSelect, bool CanEdit, FileDecision Decision)
@@ -34,6 +34,7 @@ internal sealed class Review
     public Dictionary<int, FileDecision> Decisions { get; }
     private readonly Dictionary<string, FileDto> _byPath;
     private readonly HashSet<int> _unsupportedFlags;
+    private readonly HashSet<int> _staleMoves = [];
     private readonly List<FileDto> _rotations;
     private readonly Dictionary<string, string> _moved;
     private readonly Dictionary<string, string> _errors;
@@ -60,6 +61,7 @@ internal sealed class Review
         foreach (var e in moves.SelectMany(b => b.Entries).Where(e => !e.Restored))
             _moved.TryAdd(e.From, e.To);
 
+        ProtectReplacements();
         var defaults = Groups.SelectMany(g => g.Items.Where(m => Suggested(g, m)).Select(m => m.Id));
         Selection = (selection ?? defaults).Where(id => id >= 0 && id < data.Files.Count && CanSelect(data.Files[id])).ToHashSet();
     }
@@ -67,10 +69,40 @@ internal sealed class Review
     private IEnumerable<GroupDto> Groups => Data.Exact.Concat(Data.Similar).Concat(Data.Videos);
 
     // A Live Photo selection also moves the linked clip. Protect both paths into the move plan.
-    private bool Resolved(int id) => Decisions.GetValueOrDefault(id).State != ReviewState.Pending;
+    private bool Resolved(int id) => Decisions.GetValueOrDefault(id) is { State: not ReviewState.Pending } or { Replacement: not null };
 
-    private bool Protected(FileDto file) => Resolved(file.Id) ||
+    private bool Protected(FileDto file) => _staleMoves.Contains(file.Id) || Resolved(file.Id) ||
         (file.Companion is { } path && _byPath.TryGetValue(path, out var clip) && Resolved(clip.Id));
+
+    private void ProtectReplacements()
+    {
+        var replaced = Decisions.Where(pair => pair.Value.Replacement.HasValue).Select(pair => pair.Key).ToHashSet();
+        if (replaced.Count == 0) return;
+        _staleMoves.UnionWith(replaced);
+        // An edited keeper can leave a previously redundant sibling as the last unedited copy.
+        foreach (var group in Groups)
+            if (group.Items.Any(item => replaced.Contains(item.Id)))
+                foreach (var item in group.Items) _staleMoves.Add(item.Id);
+        foreach (var file in Data.Files)
+        {
+            if (file.Companion is not { } path || !_byPath.TryGetValue(path, out var clip)) continue;
+            if (_staleMoves.Contains(file.Id) || _staleMoves.Contains(clip.Id))
+            {
+                _staleMoves.Add(file.Id);
+                _staleMoves.Add(clip.Id);
+            }
+        }
+    }
+
+    // Overlay the current file version for display and further edits. The scan snapshot stays intact.
+    public FileDto CurrentFile(int id)
+    {
+        var file = Data.Files[id];
+        return Decisions.GetValueOrDefault(id).Replacement is { } version
+            ? file with { Size = version.Size, MTimeTicks = version.MTimeTicks, W = version.Width, H = version.Height,
+                Review = null, Junk = 0, Reasons = [], Sharp = null }
+            : file;
+    }
 
     private bool CanSelect(FileDto file) => !Protected(file) && !_moved.ContainsKey(file.Path) && !_errors.ContainsKey(file.Path);
 
@@ -105,8 +137,10 @@ internal sealed class Review
 
     public void SetDecision(int id, FileDecision decision)
     {
+        bool replaced = decision.Replacement.HasValue && decision.Replacement != Decisions.GetValueOrDefault(id).Replacement;
         if (decision == default) Decisions.Remove(id);
         else Decisions[id] = decision;
+        if (replaced) ProtectReplacements();
         if (Resolved(id)) Selection.RemoveWhere(i => Protected(Data.Files[i]));
     }
 
@@ -122,12 +156,20 @@ internal sealed class Review
         {
             var moved = _moved.TryGetValue(f.Path, out var path);
             var decision = Decisions.GetValueOrDefault(f.Id);
+            if (decision.Replacement.HasValue) f = CurrentFile(f.Id);
             // The editor and the detail pane both receive the projected file, never a dismissed reason.
             if (_unsupportedFlags.Contains(f.Id) || decision.State == ReviewState.NotJunk)
                 f = f with { Review = null };
             var detail = new List<string>();
             if (moved) detail.Add("In quarantine · " + path);
             if (_errors.TryGetValue(f.Path, out var error)) detail.Add(error);
+            if (_staleMoves.Contains(f.Id))
+            {
+                verdict = decision.Replacement.HasValue ? "Edited" : "Rescan";
+                detail.Add(decision.Replacement.HasValue
+                    ? "Saved over the original. Scan again to update matches and move suggestions."
+                    : "A related photo was edited. Scan again before moving this file.");
+            }
             if (decision.State != ReviewState.Pending)
             {
                 var label = decision.State == ReviewState.Processed ? "Processed" : "Not junk";

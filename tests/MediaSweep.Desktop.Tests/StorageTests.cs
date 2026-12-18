@@ -145,7 +145,12 @@ internal static class StorageTests
             Stats = new(1, 0, flagged.Size, 0, 0, false), Files = [flagged with { Id = 0 }],
             Exact = [], Similar = [], Videos = [], Junk = [0]
         });
-        CheckVersionOneUpgrade(Path.Combine(work, "version-one"));
+        CheckReplacements(Path.Combine(work, "replacements"), report with
+        {
+            Exact = [new(2, [new(2, null, null), new(1, null, null)], 120)]
+        }, analysis);
+        CheckVersionUpgrade(Path.Combine(work, "version-one"), 1);
+        CheckVersionUpgrade(Path.Combine(work, "version-two"), 2);
     }
 
     private static void CheckDismissedRuns(string root, ReportDto report)
@@ -180,25 +185,106 @@ internal static class StorageTests
             "Undo in a later scan must restore the original finding in history.");
     }
 
-    private static void CheckVersionOneUpgrade(string root)
+    private static void CheckReplacements(string root, ReportDto report, MediaInfo analysis)
+    {
+        var store = new ScanStore(root);
+        var original = new Run(Guid.NewGuid().ToString("N"), "Original", report.Roots.ToArray(), false, false, true,
+            new Preferences(), DateTimeOffset.UtcNow) { Status = "Ready for review" };
+        var previous = original with { Id = Guid.NewGuid().ToString("N"), Name = "Earlier scan" };
+        var photo = report.Files[2];
+        store.Database.SaveRun(original, report);
+        store.Database.SaveRun(previous, report);
+        store.SaveSelection(previous, [0, 1, 2]);
+        var review = store.Open(original);
+        review.Selection.UnionWith([0, 2]); // File 1 is the suggested duplicate of the keeper being edited.
+        store.SaveDecision(original, review, photo.Id, ReviewState.Pending, Path.Combine(root, "old-copy.png"));
+        var cache = store.Database.LoadAnalysis();
+        cache.Record(analysis);
+        cache.Save();
+
+        var first = new PhotoVersion(96, photo.MTimeTicks!.Value + 100, 480, 640);
+        store.SaveReplacement(original, review, photo.Id, first, ReviewState.Pending);
+        var restarted = new ScanStore(root);
+        Check(!restarted.Database.LoadAnalysis().Read(report.Roots.ToArray(), default).Any(),
+            "Evict the replaced photo's analysis.");
+        foreach (var opened in new[] { review, restarted.Open(original), restarted.Open(previous) })
+        {
+            var rows = opened.Rows(Category.All, "", 50);
+            var row = rows.Single(r => r.File.Id == photo.Id);
+            Check(row.File.Size == first.Size && row.File.MTimeTicks == first.MTimeTicks &&
+                  row.File.W == first.Width && row.File.H == first.Height && row.File.Review is null &&
+                  row.EditedPath is null && row.Decision.State == ReviewState.Pending &&
+                  JsonSerializer.Serialize(opened.Data) == JsonSerializer.Serialize(report),
+                "Show the replacement without its old finding or copy link and keep the saved report intact.");
+            Check(opened.Selection.SetEquals([0]) && opened.SelectedFiles().Single().Path == report.Files[0].Path &&
+                  rows.Where(r => r.File.Id is 1 or 2).All(r => !r.CanSelect && !r.Suggested),
+                "Block stale picks for both the edited keeper and its duplicate, preserving unrelated selections.");
+        }
+
+        Run Rescan(PhotoVersion version)
+        {
+            var run = original with { Id = Guid.NewGuid().ToString("N"), Name = "Rescan" };
+            var updated = photo with { Size = version.Size, MTimeTicks = version.MTimeTicks, W = version.Width,
+                H = version.Height, Junk = 0, Reasons = [], Review = null };
+            restarted.Database.SaveRun(run, report with
+            {
+                Files = [report.Files[0], report.Files[1], updated], Exact = [], Junk = [],
+                Stats = new(3, 0, 240 + version.Size, 0, 0, false)
+            });
+            return run;
+        }
+
+        var intermediate = Rescan(first);
+        var second = new PhotoVersion(80, first.MTimeTicks + 100, 320, 240);
+        restarted.SaveReplacement(original, restarted.Open(original), photo.Id, second, ReviewState.Processed);
+        var latest = Rescan(second);
+        foreach (var run in new[] { original, intermediate, latest })
+        {
+            var row = restarted.Open(run).Rows(Category.Processed, "", 50).Single();
+            Check(row.File.MTimeTicks == second.MTimeTicks && row.File.Size == second.Size &&
+                  row.File.W == second.Width && row.File.H == second.Height && row.EditedPath is null,
+                "Repeated edits must lead every saved version and the rescan to the latest processed photo.");
+        }
+        restarted.SaveDecision(original, restarted.Open(original), photo.Id, ReviewState.Pending);
+        Check(!restarted.Open(latest).Decisions.ContainsKey(photo.Id) &&
+              restarted.Open(original).Decisions[photo.Id].Replacement == second,
+            "Reopening from history must clear the latest decision and retain the replacement mapping.");
+    }
+
+    private static void CheckVersionUpgrade(string root, int version)
     {
         Directory.CreateDirectory(root);
         using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root, "mediasweep.db")};Pooling=False"))
         {
             db.Open();
             using var seed = db.CreateCommand();
-            seed.CommandText = """
+            seed.CommandText = version == 1 ? """
                 CREATE TABLE not_junk (path_key TEXT NOT NULL, size INTEGER NOT NULL, mtime_ticks INTEGER NOT NULL,
                     PRIMARY KEY(path_key, size, mtime_ticks)) WITHOUT ROWID;
                 INSERT INTO not_junk VALUES('PHOTO.JPG', 42, 678);
                 PRAGMA user_version = 1;
+                """ : """
+                CREATE TABLE file_decisions (path_key TEXT NOT NULL, size INTEGER NOT NULL, mtime_ticks INTEGER NOT NULL,
+                    state TEXT NOT NULL, edited_path TEXT, PRIMARY KEY(path_key, size, mtime_ticks)) WITHOUT ROWID;
+                INSERT INTO file_decisions VALUES('PHOTO.JPG', 42, 678, 'Processed', 'copy.png');
+                PRAGMA user_version = 2;
                 """;
             seed.ExecuteNonQuery();
         }
         using var migrated = new ScanDatabase(root).OpenConnection();
         using var query = migrated.CreateCommand();
-        query.CommandText = "SELECT state FROM file_decisions WHERE path_key='PHOTO.JPG' AND size=42 AND mtime_ticks=678";
-        Check((string?)query.ExecuteScalar() == "NotJunk", "Retain existing Not junk decisions during schema upgrade.");
+        query.CommandText = "SELECT state,edited_path FROM file_decisions WHERE path_key='PHOTO.JPG' AND size=42 AND mtime_ticks=678";
+        using (var row = query.ExecuteReader())
+        {
+            Check(row.Read() && (version == 1
+                ? row.GetString(0) == "NotJunk" && row.IsDBNull(1)
+                : row.GetString(0) == "Processed" && row.GetString(1) == "copy.png"),
+                $"Retain v{version} decisions and copy links during schema upgrade.");
+        }
+        query.CommandText = "PRAGMA user_version";
+        Check((long)query.ExecuteScalar()! == 3, $"Upgrade v{version} to v3.");
+        query.CommandText = "SELECT COUNT(*) FROM photo_replacements";
+        Check((long)query.ExecuteScalar()! == 0, "An upgrade must start with an empty replacement history.");
     }
 
     private static void Check(bool ok, string message)
