@@ -76,7 +76,7 @@ public partial class MainWindow
         RefreshRows();
     }
 
-    private void RefreshRows(int previewIndex = -1)
+    private void RefreshRows(int reviewIndex = -1)
     {
         if (_review is null) return;
         var category = (Category)Filter.SelectedIndex;
@@ -102,7 +102,12 @@ public partial class MainWindow
             };
         }
         LayoutGallery();
-        if (previewIndex >= 0 && rows.Count > 0) ShowPreviewAt(Math.Min(previewIndex, rows.Count - 1));
+        if (reviewIndex >= 0 && rows.Count > 0)
+        {
+            var next = Math.Min(reviewIndex, rows.Count - 1);
+            if (_previewIndex >= 0) ShowPreviewAt(next);
+            else ScrollToTile(rows[next]);
+        }
         else
         {
             ClosePreview();
@@ -116,13 +121,13 @@ public partial class MainWindow
 
     private void ToggleNotJunk(object sender, RoutedEventArgs e)
     {
-        if (_busy || _review is null || _run is null || DetailPanel.DataContext is not ResultRow { CanCorrect: true } row) return;
+        if (_busy || sender is not Button { DataContext: ResultRow { CanCorrect: true } row }) return;
         SaveDecision(row, row.NotJunk ? ReviewState.Pending : ReviewState.NotJunk);
     }
 
     private void ToggleProcessed(object sender, RoutedEventArgs e)
     {
-        if (_busy || DetailPanel.DataContext is not ResultRow { CanProcess: true } row) return;
+        if (_busy || sender is not Button { DataContext: ResultRow { CanProcess: true } row }) return;
         SaveDecision(row, row.Processed ? ReviewState.Pending : ReviewState.Processed);
     }
 
@@ -162,7 +167,8 @@ public partial class MainWindow
     private void SaveDecision(ResultRow row, ReviewState state, string? editedPath = null)
     {
         if (_review is null || _run is null) return;
-        int index = _previewIndex;
+        int index = ResultFiles.IndexOf(row);
+        if (index < 0) return;
         try { _store.SaveDecision(_run, _review, row.File.Id, state, editedPath); }
         catch (Exception ex)
         {
@@ -191,37 +197,52 @@ public partial class MainWindow
 
     private void ToggleFile(object sender, RoutedEventArgs e)
     {
-        if (_review is null || sender is not CheckBox { DataContext: ResultRow row } box || !row.CanSelect) return;
-        if (box.IsChecked == true) _review.Selection.Add(row.File.Id);
-        else _review.Selection.Remove(row.File.Id);
-        row.Selected = box.IsChecked == true;
-        UpdateGroupWarning(row);
-        SaveSelection();
+        if (sender is not CheckBox { DataContext: ResultRow { CanSelect: true } row } box) return;
+        bool selected = box.IsChecked == true;
+        if (!ChangeSelection(ids =>
+        {
+            if (selected) ids.Add(row.File.Id);
+            else ids.Remove(row.File.Id);
+        }, row))
+            box.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateTarget();
     }
 
     private void SelectShown(object sender, RoutedEventArgs e)
     {
-        if (_review is null || (Category)Filter.SelectedIndex == Category.Rotation) return;
+        if ((Category)Filter.SelectedIndex == Category.Rotation) return;
         bool all = (Category)Filter.SelectedIndex is Category.Junk or Category.Model;
-        foreach (var row in ResultFiles)
-            if (row.CanSelect && (all || row.Suggested)) _review.Selection.Add(row.File.Id);
-        SaveSelection();
-        SyncPicks();
+        ChangeSelection(ids =>
+        {
+            foreach (var row in ResultFiles)
+                if (row.CanSelect && (all || row.Suggested)) ids.Add(row.File.Id);
+        });
     }
 
-    private void ClearSelection(object sender, RoutedEventArgs e)
-    {
-        if (_review is null) return;
-        _review.Selection.Clear();
-        SaveSelection();
-        SyncPicks();
-    }
+    private void ClearSelection(object sender, RoutedEventArgs e) => ChangeSelection(ids => ids.Clear());
 
-    private void SaveSelection()
+    private bool ChangeSelection(Action<HashSet<int>> change, ResultRow? changedRow = null)
     {
-        try { _store.SaveSelection(_run!, _review!.Selection); }
-        catch (Exception ex) { Alert("Could not save this selection.\n\n" + ex.Message); }
+        if (_busy || _run is not { } run || _review is not { } review) return false;
+        // Keep the previous picks in the gallery and move plan until SQLite commits the change.
+        var next = new HashSet<int>(review.Selection);
+        change(next);
+        if (!TrySaveSelection(run, next)) return false;
+        review.Selection.Clear();
+        review.Selection.UnionWith(next);
+        if (changedRow is null) SyncPicks();
+        else
+        {
+            changedRow.Selected = next.Contains(changedRow.File.Id);
+            UpdateGroupWarning(changedRow);
+        }
         UpdateCount();
+        return true;
+    }
+
+    private bool TrySaveSelection(Run run, HashSet<int> selection)
+    {
+        try { _store.SaveSelection(run, selection); return true; }
+        catch (Exception ex) { Alert("Could not save this selection.\n\n" + ex.Message); return false; }
     }
 
     private void UpdateCount()

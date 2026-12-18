@@ -66,15 +66,14 @@ public partial class MainWindow
 
     private void PickGroup(GalleryGroup group, bool keepBestOnly)
     {
-        if (_busy || _review is null) return;
-        foreach (var row in group.Files)
+        ChangeSelection(ids =>
         {
-            row.Selected = keepBestOnly && !row.IsKeeper && row.CanSelect;
-            if (row.Selected) _review.Selection.Add(row.File.Id);
-            else _review.Selection.Remove(row.File.Id);
-        }
-        group.UpdateWarning();
-        SaveSelection();
+            foreach (var row in group.Files)
+            {
+                if (keepBestOnly && !row.IsKeeper && row.CanSelect) ids.Add(row.File.Id);
+                else ids.Remove(row.File.Id);
+            }
+        });
     }
 
     private void UpdateGroupWarning(ResultRow row)
@@ -115,16 +114,6 @@ public partial class MainWindow
         EditButton.Content = row.NeedsRotation ? "Rotate photo…" : "Edit photo";
         OpenEditButton.Visibility = Visible(row.EditedPath is not null);
         PreviewPick.Visibility = Visible(row.CanSelect);
-        ProcessButton.Visibility = Visible(row.CanProcess);
-        ProcessButton.Content = row.Processed ? "Reopen photo" : "Mark processed";
-        ProcessButton.ToolTip = row.Processed
-            ? "Return this photo to review. Any edited copy stays on disk."
-            : "Finish reviewing this original and remove it from flags and pending moves across scans.";
-        NotJunkButton.Visibility = Visible(row.CanCorrect);
-        NotJunkButton.Content = row.NotJunk ? "Undo not junk" : "Not junk";
-        NotJunkButton.ToolTip = row.NotJunk
-            ? "Restore the original findings for this file."
-            : "Dismiss junk and AI flags and exclude this file from moves until you undo. Applies across scans while the file is unchanged.";
         DetailPanel.Visibility = Visibility.Visible;
         Workspace.IsEnabled = false;
         if (!DetailPanel.IsKeyboardFocusWithin) BackToResults.Focus();
@@ -154,8 +143,13 @@ public partial class MainWindow
         DetailPanel.DataContext = null;
         DetailPanel.Visibility = Visibility.Collapsed;
         Workspace.IsEnabled = true;
-        if (row is not null && GridResults.Items.OfType<GalleryBand>().FirstOrDefault(b => b.Files.Contains(row)) is { } band)
-            GridResults.ScrollIntoView(band);
+        if (row is not null) ScrollToTile(row);
         GridResults.Focus();
+    }
+
+    private void ScrollToTile(ResultRow row)
+    {
+        if (GridResults.Items.OfType<GalleryBand>().FirstOrDefault(b => b.Files.Contains(row)) is { } band)
+            GridResults.ScrollIntoView(band);
     }
 }

@@ -17,11 +17,12 @@ internal static class WindowTests
         app.InitializeComponent();
         Directory.CreateDirectory(output);
         var store = new ScanStore(Path.Combine(work, "store"));
-        var window = new MainWindow(store)
+        MainWindow CreateWindow() => new(store)
         {
             ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual,
             Left = -20000, Top = -20000, Width = 1440, Height = 920
         };
+        var window = CreateWindow();
         Exception? failure = null;
         window.Loaded += async (_, _) =>
         {
@@ -72,6 +73,23 @@ internal static class WindowTests
             {
                 if (window.ResultFiles.Count != count || window.DetailPanel.IsVisible || window.DetailPanel.DataContext is not null)
                     throw new Exception($"Expected {count} tiles with the photo preview closed. " + window.ActivityLog.Text);
+            }
+            static T? FindTileControl<T>(DependencyObject node, ResultRow row, string name) where T : FrameworkElement
+            {
+                if (node is T control && control.Name == name && ReferenceEquals(control.DataContext, row)) return control;
+                for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                    if (FindTileControl<T>(VisualTreeHelper.GetChild(node, i), row, name) is { } child) return child;
+                return null;
+            }
+            async Task ClickTileAsync(int id, string name, string label, int remaining)
+            {
+                await window.Dispatcher.InvokeAsync(window.GridResults.UpdateLayout, DispatcherPriority.ApplicationIdle);
+                var row = window.ResultFiles.Single(r => r.File.Id == id);
+                if (FindTileControl<Button>(window.GridResults, row, name) is not { IsVisible: true, IsEnabled: true } target ||
+                    !Equals(target.Content, label))
+                    throw new Exception($"Missing {label} action on the {row.File.Name} tile.");
+                Click(target);
+                CheckBrowser(remaining);
             }
             int JunkCount() => ((ResultFilter)window.Filter.Items[(int)Category.Junk]).Count;
             async Task PreviewAsync(ResultRow row, Button? navigate = null)
@@ -188,11 +206,60 @@ internal static class WindowTests
             var scan = store.History(out _).First();
             var report = store.Open(scan).Data;
             var summer = report.Files.Single(f => f.Name == "Summer.jpg");
+            var night = report.Files.Single(f => f.Name == "Night.jpg");
+            window.Search.Clear();
+            window.Filter.SelectedIndex = (int)Category.All;
+            await ClickTileAsync(night.Id, "TileNotJunk", "Not junk", 3);
+            await ClickTileAsync(summer.Id, "TileProcessed", "Mark processed", 3);
+            var saved = store.Open(scan);
+            if (saved.WithState(ReviewState.NotJunk).Single() != night.Id || saved.WithState(ReviewState.Processed).Single() != summer.Id)
+                throw new Exception("Tile decisions must persist on the clicked photos.");
+            window.Filter.SelectedIndex = (int)Category.NotJunk;
+            await ClickTileAsync(night.Id, "TileNotJunk", "Undo not junk", 0);
+            window.Filter.SelectedIndex = (int)Category.Processed;
+            await ClickTileAsync(summer.Id, "TileProcessed", "Reopen photo", 0);
+            if (store.Open(scan).Decisions.Count != 0) throw new Exception("Gallery undo left a saved decision.");
             const string reason = "The scene is sideways. Rotate 90° clockwise.";
             var flagged = summer with { Review = new PhotoReview("Test model", true, reason) };
             report.Files[summer.Id] = flagged;
             var sample = scan with { Id = Guid.NewGuid().ToString("N"), Name = "Review", Warning = null, Started = DateTimeOffset.Now };
             store.Database.SaveRun(sample, report);
+            await CheckStartupAsync();
+
+            async Task CheckStartupAsync()
+            {
+                static void Toggle(CheckBox? box, bool value)
+                {
+                    if (box is not { IsVisible: true, IsEnabled: true, IsChecked: bool current } || current == value)
+                        throw new Exception("The quarantine checkbox was unavailable or out of sync.");
+                    box.SetCurrentValue(CheckBox.IsCheckedProperty, value);
+                    box.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                }
+
+                var reopened = CreateWindow();
+                reopened.Show();
+                try
+                {
+                    for (var i = 0; i < 60 && !reopened.ResultsPage.IsVisible; i++) await Task.Delay(100);
+                    await reopened.Dispatcher.InvokeAsync(reopened.UpdateLayout, DispatcherPriority.ApplicationIdle);
+                    if (reopened.History.SelectedItem is not Run selected || selected.Id != sample.Id ||
+                        reopened.TitleText.Text != sample.Name || !reopened.ResultsPage.IsVisible ||
+                        reopened.ResultFiles.Single(r => r.File.Id == summer.Id).FlagReason != reason)
+                        throw new Exception("Startup must select and display the latest active report.");
+
+                    var row = reopened.ResultFiles.Single(r => r.File.Id == night.Id);
+                    Toggle(FindTileControl<CheckBox>(reopened.GridResults, row, "Pick"), true);
+                    if (!row.Selected || !store.Open(sample).Selection.Contains(night.Id) || store.Open(scan).Selection.Contains(night.Id))
+                        throw new Exception("The gallery pick must be saved only on the selected scan.");
+                    reopened.OpenPreview(row);
+                    await reopened.Dispatcher.InvokeAsync(reopened.UpdateLayout, DispatcherPriority.ApplicationIdle);
+                    Toggle(reopened.PreviewPick, false);
+                    if (row.Selected || store.Open(sample).Selection.Contains(night.Id))
+                        throw new Exception("Clearing the preview pick must update the gallery and the saved selection.");
+                }
+                finally { reopened.Close(); }
+            }
+
             Click(window.NewButton);
             window.Runs.Insert(0, sample);
             window.History.SelectedIndex = 0;

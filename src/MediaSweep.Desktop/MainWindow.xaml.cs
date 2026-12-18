@@ -51,6 +51,8 @@ public partial class MainWindow : Window
         };
         History.ItemsSource = _historyView;
         Setup(null);
+        // Finish initialization before a history selection can start an asynchronous report load.
+        History.SelectionChanged += OpenRun;
         if (unreadable > 0) StatusText.Text = $"Could not load {unreadable} saved records. Original files remain in {_store.Root}.";
         else if (History.Items.Count > 0) History.SelectedIndex = 0;
     }
@@ -261,13 +263,22 @@ public partial class MainWindow : Window
             if (run.Ready)
             {
                 StatusText.Text = "Loading report…";
-                SetReview(await Task.Run(() => _store.Open(run)));
-                UpdateHeader();
-                ShowPage(ResultsPage);
+                await LoadResultsAsync(run);
             }
         }
         catch (Exception ex) { Alert("Could not open this scan.\n\n" + ex.Message); }
         finally { SetBusy(false); }
+    }
+
+    private async Task<bool> LoadResultsAsync(Run run)
+    {
+        var review = await Task.Run(() => _store.Open(run));
+        // A late result must never attach to a new scan or to an empty setup form.
+        if (!ReferenceEquals(_run, run)) return false;
+        SetReview(review);
+        UpdateHeader();
+        ShowPage(ResultsPage);
+        return true;
     }
 
     private static string[] Lines(string input) => input.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -346,13 +357,8 @@ public partial class MainWindow : Window
             _cancel = _skip = null;
             _historyView.Refresh();
             UpdateHeader();
-            if (run.Ready)
-            {
-                SetReview(await Task.Run(() => _store.Open(run)));
-                UpdateHeader();
-                ShowPage(ResultsPage);
+            if (run.Ready && await LoadResultsAsync(run))
                 StatusText.Text = $"Scan complete in {ProgressBar.Fmt(clock.Elapsed)}   ·   " + StatusText.Text;
-            }
         }
         catch (Exception ex)
         {

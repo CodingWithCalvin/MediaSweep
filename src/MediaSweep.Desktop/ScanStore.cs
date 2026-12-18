@@ -210,7 +210,11 @@ internal sealed partial class ScanStore
                 {
                     var jpeg = ImageAnalyzer.Preview(photo.Path, 768);
                     var key = version + "/" + Convert.ToHexString(SHA256.HashData(jpeg));
-                    if (cache.TryGetValue(key, out var finding)) cached++;
+                    if (cache.TryGetValue(key, out var finding))
+                    {
+                        cached++;
+                        finding = finding.RecheckCached();
+                    }
                     else
                     {
                         finding = managed is null ? await vision.InspectAsync(model, jpeg, ct) :

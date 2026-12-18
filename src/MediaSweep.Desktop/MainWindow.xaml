@@ -10,10 +10,40 @@
     <WindowChrome CaptionHeight="38" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
   </WindowChrome.WindowChrome>
   <Window.Resources>
+    <Style x:Key="NotJunkAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Visibility" Value="Collapsed"/>
+      <Setter Property="Content" Value="Not junk"/>
+      <Setter Property="ToolTip" Value="Dismiss junk and AI flags and exclude this file from moves across scans."/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding CanCorrect}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+        <DataTrigger Binding="{Binding NotJunk}" Value="True">
+          <Setter Property="Content" Value="Undo not junk"/>
+          <Setter Property="ToolTip" Value="Restore the original findings for this file."/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="ProcessAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Visibility" Value="Collapsed"/>
+      <Setter Property="Content" Value="Mark processed"/>
+      <Setter Property="ToolTip" Value="Finish reviewing this original and remove it from flags and pending moves across scans."/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding CanProcess}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+        <DataTrigger Binding="{Binding Processed}" Value="True">
+          <Setter Property="Content" Value="Reopen photo"/>
+          <Setter Property="ToolTip" Value="Return this photo to review. Any edited copy stays on disk."/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
     <DataTemplate x:Key="GalleryTile">
       <Border x:Name="Tile" Background="#16212E" BorderBrush="#314155" BorderThickness="2"
               Padding="6" CornerRadius="9" Margin="0,0,10,10" SnapsToDevicePixels="True">
         <DockPanel>
+          <DockPanel DockPanel.Dock="Bottom">
+            <Button x:Name="TileNotJunk" Style="{StaticResource NotJunkAction}" Click="ToggleNotJunk"
+                    Padding="8,6" Margin="0,7,6,0" FontSize="12" Foreground="#BBD8FF"/>
+            <Button x:Name="TileProcessed" Style="{StaticResource ProcessAction}" Click="ToggleProcessed"
+                    Padding="6,6" Margin="0,7,0,0" FontSize="12" Foreground="#B0EBCD"/>
+          </DockPanel>
           <CheckBox x:Name="Pick" DockPanel.Dock="Bottom" Margin="2,7,0,2" Content="Move to quarantine"
                     IsChecked="{Binding Selected, Mode=OneWay}" IsEnabled="{Binding CanSelect}" Click="ToggleFile"
                     FontSize="13" Foreground="#CCDEF3" AutomationProperties.Name="{Binding File.Name, StringFormat='Select {0} for quarantine'}"/>
@@ -127,7 +157,7 @@
           </StackPanel>
           <Grid>
             <TextBlock x:Name="NoHistory" Margin="14,10" Style="{StaticResource Hint}" Text="Your scans will appear here."/>
-            <ListBox x:Name="History" SelectionChanged="OpenRun" Background="Transparent" Foreground="#D1E7FF" BorderThickness="0"
+            <ListBox x:Name="History" IsSynchronizedWithCurrentItem="False" Background="Transparent" Foreground="#D1E7FF" BorderThickness="0"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
               <ListBox.ItemContainerStyle>
                 <Style TargetType="ListBoxItem">
@@ -553,8 +583,8 @@
                   </WrapPanel.Resources>
                   <Button x:Name="EditButton" Click="EditPhoto" Content="Edit photo" Visibility="Collapsed"
                           ToolTip="Rotate, crop or adjust the photo. Replace the original or save a copy."/>
-                  <Button x:Name="ProcessButton" Click="ToggleProcessed" Content="Mark processed" Visibility="Collapsed"/>
-                  <Button x:Name="NotJunkButton" Click="ToggleNotJunk" Content="Not junk" Visibility="Collapsed"/>
+                  <Button x:Name="ProcessButton" Style="{StaticResource ProcessAction}" Click="ToggleProcessed" Padding="10,8" Margin="0,6,6,0"/>
+                  <Button x:Name="NotJunkButton" Style="{StaticResource NotJunkAction}" Click="ToggleNotJunk" Padding="10,8" Margin="0,6,6,0"/>
                   <Button x:Name="OpenEditButton" Click="OpenEdit" Content="Open edit" Visibility="Collapsed" ToolTip="{Binding EditedPath}"/>
                   <Button Content="Open file" Click="OpenMedia"/>
                   <Button Content="Show in folder" Click="RevealMedia"/>

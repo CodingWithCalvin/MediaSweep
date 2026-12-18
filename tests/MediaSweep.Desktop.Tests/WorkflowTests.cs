@@ -12,6 +12,7 @@ internal static class WorkflowTests
 {
     private const string Reason = "Lens covered by a finger.";
     private const string Caption = "a decorated christmas tree with balls and lights";
+    private const string Echo = "Use accidental_framing only for a pocket interior or just floor or ceiling with no subject. Otherwise set issue=non. A";
 
     public static async Task RunAsync(string work)
     {
@@ -131,11 +132,18 @@ internal static class WorkflowTests
         Check(skipped.Ready && skipped.Warning?.Contains("skipped") == true &&
               store.Open(skipped).Data.Files.Count(f => f.Review is not null) == 1,
             "Skipping AI should finish the report and keep completed findings.");
+
+        // Simulate a previous build accepting echoed instructions for the landscape photo.
+        var scope = VisionFinding.Prompt + vision.CacheScope(LocalVision.DefaultModel);
+        var version = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(scope)));
+        var echoKey = version + "/" + Convert.ToHexString(SHA256.HashData(ImageAnalyzer.Preview(original, 768)));
+        Check(store.Database.LoadFindings(version).ContainsKey(echoKey), "Replace an existing cached answer.");
+        store.Database.SaveFindings(new() { [echoKey] = new(true, Echo) });
         var again = NewRun(true);
         await store.ScanAsync(again, vision, _ => { }, CancellationToken.None);
-        Check(again.Ready && ollama.Chats == 2 &&
+        Check(again.Ready && again.Warning is null && ollama.Chats == 2 &&
               store.Open(standard).Data.Files.All(f => f.Review is null),
-            "Re-enable AI on another run, reusing the model cache and preserving the original report.");
+            "Recheck cached evidence without sending either photo back to the model or changing the original report.");
         var repeated = store.Open(again);
         CheckModelResults(repeated, store.Folder(again));
         Check(repeated.Rows(Category.NotJunk, "", 50).Single().File.Review is null &&
@@ -158,6 +166,18 @@ internal static class WorkflowTests
         Check(unreadable == 0 && history.Count == 6 && history.Single(r => r.Id == cancelled.Id).Status == "Cancelled" &&
               !File.Exists(Path.Combine(store.Folder(cancelled), "report.html")),
             "Preserve cancelled history separately from completed reports.");
+
+        var legacy = saved with { Id = Guid.NewGuid().ToString("N") };
+        var echo = new PhotoReview(LocalVision.DefaultModel, true, Echo);
+        store.Database.SaveRun(legacy, review.Data with
+        {
+            Files = review.Data.Files.Select(f => f.Path == original ? f with { Review = echo } : f).ToList()
+        });
+        var old = new ScanStore(store.Root).Open(legacy);
+        var row = old.Rows(Category.Issues, original, 50).Single(r => r.File.Path == original);
+        Check(old.Data.Files[row.File.Id].Review == echo && old.ModelFlags.Single().Path == portrait &&
+              row.FlagReason is null && !row.Verdict.Contains("AI flag") && !row.Detail.Contains(Echo),
+            "Hide a prompt echo when reopening an older scan while preserving its stored finding.");
 
         var orientationStore = new ScanStore(Path.Combine(work, "orientation-history"));
         // Seed a known recommendation so the workflow assertions don't depend on a model guessing a synthetic picture.
@@ -234,16 +254,18 @@ internal static class WorkflowTests
     {
         var copies = review.Rows(Category.Exact, "", 50);
         Check(copies.Count == 2 && copies.All(row => (row.NotJunk ? row.File.Review is null : row.File.Review is { Flagged: false }) &&
-              row.FlagReason is null && !row.Detail.Contains(Caption, StringComparison.OrdinalIgnoreCase)),
-            "A caption alone must not appear as a flag or in the file details, even on a cache hit.");
+              row.FlagReason is null && !row.Detail.Contains(Caption, StringComparison.OrdinalIgnoreCase) && !row.Detail.Contains(Echo)),
+            "Omit captions and echoed instructions from the flags and file details, including on a cache hit.");
         Check(review.Data.Files.Count(f => f.Review is not null) == 3 - copies.Count(row => row.NotJunk) &&
               review.Rows(Category.Model, "", 50).Single().FlagReason == Reason,
             "Keep the supported obstruction finding.");
         foreach (var file in new[] { "report.html", "analysis.csv" })
         {
             var text = File.ReadAllText(Path.Combine(folder, file));
-            Check(text.Contains(Reason) && !text.Contains(Caption, StringComparison.OrdinalIgnoreCase),
-                $"{file} must include the supported finding and omit the caption.");
+            var flag = file == "report.html" ? "\"flagged\":true" : ",True,";
+            Check(text.Split(flag, StringSplitOptions.None).Length == 2 && text.Contains(Reason) &&
+                  !text.Contains(Caption, StringComparison.OrdinalIgnoreCase) && !text.Contains(Echo),
+                $"{file} must contain only the genuine flag and omit captions and prompt echoes.");
         }
     }
 

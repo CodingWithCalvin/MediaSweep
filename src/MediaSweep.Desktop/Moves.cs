@@ -146,7 +146,7 @@ public partial class MainWindow
             var moves = await Task.Run(() => _store.Moves(run));
             var refreshed = new Review(_review.Data, moves, _review.Selection.ToArray(), _review.Decisions);
             SetReview(refreshed);
-            SaveSelection();
+            TrySaveSelection(run, refreshed.Selection);
             SetBusy(false);
             ResetBatches(batch.Id);
             StatusText.Text = $"{batch.Entries.Count(m => !m.Restored)} in quarantine   ·   {batch.Entries.Count(m => m.Restored)} restored   ·   {batch.Errors.Count} issues";

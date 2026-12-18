@@ -48,16 +48,34 @@ internal sealed record VisionFinding([property: JsonRequired] bool Flagged, stri
         if (answer.Issue == "none") return NoIssue;
         var reason = answer.Reason.ReplaceLineEndings(" ").Trim();
 
-        // A valid JSON answer can still be just a caption. Abstain without interrupting the scan.
+        // A valid JSON answer can still be a caption or a copy of the instructions.
         return HasEvidence(reason, answer.Issue) ? new(true, reason) : NoIssue;
     }
 
+    // Recheck earlier model answers before they reach a new report. The separate rotation
+    // detector has its own cache and does not produce free-text model answers.
+    public VisionFinding RecheckCached() => Flagged && HasEvidence(Reason) ? this : NoIssue;
+
+    // Small models sometimes copy a passage mid-sentence, then truncate or change its ending.
+    // Match longer passages so short observations such as "a thumb covers the lens" still work.
+    private static readonly HashSet<string> Instructions = Phrases(Prompt).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static IEnumerable<string> Phrases(string text)
+    {
+        const int length = 7;
+        var words = Regex.Split(text, @"[\W_]+");
+        for (int i = 0; i + length <= words.Length; i++)
+            yield return string.Join(" ", words, i, length);
+    }
 
     // Saved reports only store a yes/no decision and a reason. Check all supported explanations on reopen.
     public static bool HasEvidence(string reason, string? issue = null)
     {
         if (string.IsNullOrWhiteSpace(reason) || reason.Length > 300) return false;
         bool Has(string pattern) => Regex.IsMatch(reason, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (Has(@"\b(?:accidental[_ -]framing|only\s+(?:if|when|for)|otherwise|unless|if|return\s+json|set\s+issue)\b|\bissue\s*[:=]") ||
+            Phrases(reason).Any(Instructions.Contains))
+            return false;
         if (Has(@"\b(?:not|never|without|isn['’]t|aren['’]t|uncertain|unclear|possibly|maybe|might|could|intentional|deliberate)\b") ||
             Has(@"\bno (?:clear |visible |obvious )?(?:problem|issue|obstruction|rotation|evidence|sign|finger|need)\b"))
             return false;
@@ -77,11 +95,12 @@ internal sealed record VisionFinding([property: JsonRequired] bool Flagged, stri
 
         const string surface = @"(?:floor|ceiling|ground|pavement|carpet)";
         bool MentionsPet() => Has(@"\b(?:dogs?|pupp(?:y|ies)|pets?|cats?|kittens?|animals?)\b");
+        bool MentionsPeople() => Has(@"\b(?:people|persons?|humans?|(?:wo)?m[ae]n|couples?|famil(?:y|ies)|adults?|kids?|child(?:ren)?|boys?|girls?|bab(?:y|ies))\b");
         bool AccidentalFraming() =>
-            !MentionsPet() &&
-            (Has(@"\b(?:(?:inside|interior) (?:of )?(?:a |the )?pocket|pocket (?:interior|shot))\b") ||
-             Has($@"\b(?:only|nothing but) (?:the |a )?{surface}\b|\b{surface} fills? the (?:entire )?(?:frame|image)\b") ||
-             Has($@"\b{surface}\b") && Has(@"\bno (?:clear |visible |recognizable |discernible )?subject\b"));
+            !MentionsPet() && !MentionsPeople() && !Has(@"\b(?:or|either)\b") &&
+            (Has(@"\b(?:inside|interior) (?:of )?(?:a |the )?pocket\b") ||
+             Has($@"\b(?:only|nothing but) (?:the |a )?{surface}\b|\b(?:{surface}|pocket interior) fills? the (?:entire )?(?:frame|image)\b") ||
+             Has($@"\b{surface} (?:with |and )?no (?:clear |visible |recognizable |discernible )?subject\b"));
 
         // Accept earlier free-text orientation findings when opening an existing scan.
         const string upright = @"(?:scene|frame|photo|picture|image|world|text|letters|people|person|man|woman|buildings?|trees?|horizon)";

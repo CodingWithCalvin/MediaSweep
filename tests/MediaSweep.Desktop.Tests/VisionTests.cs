@@ -52,6 +52,14 @@ internal static class VisionTests
 
         string[] captions =
         [
+            "Use accidental_framing only for a pocket interior or just floor or ceiling with no subject. Otherwise set issue=non. A",
+            "a POCKET interior, or just floor\nor ceiling with no subject",
+            "camera strap, phone case or lens cap covers the lens.",
+            "Use obstruction only if a finger covers the lens.",
+            "A pocket interior.",
+            "Only the floor and two people on the couch.",
+            "A person is holding a dog inside a pocket.",
+            "Two people holding two dogs on a couch.",
             "a decorated christmas tree with balls and lights",
             "A photo of a snow-covered tree on the left.",
             "A person holding a camera and a lens.",
@@ -90,6 +98,7 @@ internal static class VisionTests
               !Parse("obstruction", "").Flagged,
             "A named lens obstruction still matters in a pet portrait.");
         Check(Parse("accidental_framing", "The ceiling fills the frame with no visible subject.").Flagged &&
+              Parse("accidental_framing", "Only the floor is visible.").Flagged &&
               Parse("accidental_framing", "The camera shows the inside of a pocket.").Flagged,
             "Keep specific framing findings.");
 
