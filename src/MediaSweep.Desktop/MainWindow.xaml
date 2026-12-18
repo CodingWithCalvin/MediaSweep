@@ -62,9 +62,9 @@
               </StackPanel>
             </Button.ToolTip>
             <StackPanel>
-              <Grid Background="#090E15" Height="150" ClipToBounds="True">
+              <Grid Background="#090E15" Height="210" ClipToBounds="True">
                 <local:MediaPreview x:Name="Thumbnail" FilePath="{Binding CurrentPath}" Modified="{Binding File.MTimeTicks}"
-                                    Duration="{Binding File.Dur}" MaxSide="448" Stretch="Uniform"/>
+                                    Duration="{Binding File.Dur}" MaxSide="640" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
                 <TextBlock x:Name="Missing" Text="Preview unavailable" Foreground="#B4C4DA" FontSize="12"
                            HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
                 <Border x:Name="MediaBadge" Visibility="Collapsed" VerticalAlignment="Top" HorizontalAlignment="Left"
@@ -110,7 +110,6 @@
           <Setter TargetName="Tile" Property="BorderBrush" Value="#50B88E"/>
         </DataTrigger>
         <DataTrigger Binding="{Binding Selected}" Value="True">
-          <Setter TargetName="Thumbnail" Property="Opacity" Value="0.58"/>
           <Setter TargetName="Tile" Property="BorderBrush" Value="#E37978"/>
           <Setter TargetName="Pick" Property="Foreground" Value="#FFB7B0"/>
           <Setter TargetName="Pick" Property="FontWeight" Value="SemiBold"/>

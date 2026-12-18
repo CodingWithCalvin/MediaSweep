@@ -24,7 +24,8 @@ public partial class MainWindow
     private int _galleryColumns, _previewIndex = -1;
     internal List<ResultRow> ResultFiles { get; private set; } = [];
 
-    private int GalleryColumns => Math.Max(1, (int)((GridResults.ActualWidth - SystemParameters.VerticalScrollBarWidth) / 206));
+    private const double MinimumTileWidth = 264;
+    private int GalleryColumns => Math.Max(1, (int)((GridResults.ActualWidth - SystemParameters.VerticalScrollBarWidth) / MinimumTileWidth));
 
     private void ResizeGallery(object sender, SizeChangedEventArgs e)
     {
