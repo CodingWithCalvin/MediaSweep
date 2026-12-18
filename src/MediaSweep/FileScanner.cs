@@ -39,7 +39,8 @@ public static class FileScanner
         IReadOnlyCollection<string> excludes,
         bool includeVideos,
         bool includeCloudOnly,
-        Action<int>? onProgress = null)
+        Action<int>? onProgress = null,
+        CancellationToken ct = default)
     {
         var files = new List<ScannedFile>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -60,8 +61,9 @@ public static class FileScanner
 
         while (stack.Count > 0)
         {
+            ct.ThrowIfCancellationRequested();
             var dir = stack.Pop();
-            if (!seen.Add(dir.FullName)) continue;
+            if (!seen.Add(Path.TrimEndingDirectorySeparator(dir.FullName))) continue;
 
             if (File.Exists(Path.Combine(dir.FullName, ReportMarker)) ||
                 File.Exists(Path.Combine(dir.FullName, QuarantineMarker)))
@@ -69,55 +71,62 @@ public static class FileScanner
                 continue;
             }
 
-            IEnumerable<FileSystemInfo> entries;
             try
             {
-                entries = dir.EnumerateFileSystemInfos("*", dirOptions).ToList();
+                foreach (var entry in dir.EnumerateFileSystemInfos("*", dirOptions))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (IsExcluded(entry.FullName, excludes)) continue;
+
+                    if (entry is DirectoryInfo sub)
+                    {
+                        if (SkipDirNames.Contains(sub.Name) || sub.Name.StartsWith('.')) continue;
+                        if (IsLink(sub)) continue;
+                        stack.Push(sub);
+                        continue;
+                    }
+
+                    if (entry is not FileInfo file) continue;
+
+                    var ext = file.Extension;
+                    MediaKind kind;
+                    if (ImageExtensions.Contains(ext)) kind = MediaKind.Image;
+                    else if (includeVideos && VideoExtensions.Contains(ext)) kind = MediaKind.Video;
+                    else continue;
+
+                    if (!includeCloudOnly && (file.Attributes & (RecallOnDataAccess | RecallOnOpen | FileAttributes.Offline)) != 0)
+                    {
+                        cloud++;
+                        continue;
+                    }
+
+                    if (IsLink(file)) continue;
+                    if (file.Length == 0)
+                    {
+                        empty++;
+                        continue;
+                    }
+
+                    files.Add(new ScannedFile(file.FullName, kind, file.Length, file.LastWriteTimeUtc.Ticks));
+                    if (files.Count % 500 == 0) onProgress?.Invoke(files.Count);
+                }
             }
             catch (Exception e) when (e is UnauthorizedAccessException or IOException)
             {
                 continue;
             }
-
-            foreach (var entry in entries)
-            {
-                if (IsExcluded(entry.FullName, excludes)) continue;
-
-                if (entry is DirectoryInfo sub)
-                {
-                    if (SkipDirNames.Contains(sub.Name) || sub.Name.StartsWith('.')) continue;
-                    // Symlinks/junctions can loop or double-count; OneDrive folders are reparse points but not links.
-                    if (sub.LinkTarget is not null) continue;
-                    stack.Push(sub);
-                    continue;
-                }
-
-                if (entry is not FileInfo file) continue;
-
-                var ext = file.Extension;
-                MediaKind kind;
-                if (ImageExtensions.Contains(ext)) kind = MediaKind.Image;
-                else if (includeVideos && VideoExtensions.Contains(ext)) kind = MediaKind.Video;
-                else continue;
-
-                if (!includeCloudOnly && (file.Attributes & (RecallOnDataAccess | RecallOnOpen | FileAttributes.Offline)) != 0)
-                {
-                    cloud++;
-                    continue;
-                }
-
-                if (file.Length == 0)
-                {
-                    empty++;
-                    continue;
-                }
-
-                files.Add(new ScannedFile(file.FullName, kind, file.Length, file.LastWriteTimeUtc.Ticks));
-                if (files.Count % 500 == 0) onProgress?.Invoke(files.Count);
-            }
         }
 
         return new ScanResult(files, cloud, empty);
+    }
+
+    // Symlinks and junctions can double-count originals. OneDrive placeholders can also be
+    // reparse points, so check the target before skipping an entry.
+    private static bool IsLink(FileSystemInfo entry)
+    {
+        if ((entry.Attributes & FileAttributes.ReparsePoint) == 0) return false;
+        try { return entry.LinkTarget is not null; }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException) { return true; }
     }
 
     private static bool IsExcluded(string path, IReadOnlyCollection<string> excludes)

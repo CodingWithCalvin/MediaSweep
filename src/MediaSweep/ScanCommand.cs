@@ -26,6 +26,8 @@ public sealed record ScanResults(
     int SkippedEmpty,
     bool VideosAnalyzed);
 
+public sealed record ScanProgress(string Stage, int Completed, int? Total);
+
 /// <summary>scan → analyse (cached) → hash → group → score → report.</summary>
 public static class ScanCommand
 {
@@ -38,54 +40,9 @@ public static class ScanCommand
     public static async Task<int> RunAsync(ScanOptions o, CancellationToken ct)
     {
         var total = Stopwatch.StartNew();
-        foreach (var r in o.Roots)
-        {
-            if (!Directory.Exists(r))
-            {
-                Console.Error.WriteLine($"error: folder not found: {r}");
-                return 2;
-            }
-        }
-
-        Directory.CreateDirectory(o.OutDir);
-        File.WriteAllText(Path.Combine(o.OutDir, FileScanner.ReportMarker), "MediaSweep report folder; excluded from scans.\n");
-
-        Console.WriteLine($"Scanning {string.Join(", ", o.Roots)} ...");
-        var excludes = o.Excludes.Append(Path.GetFullPath(o.OutDir)).ToList();
-        var scan = FileScanner.Scan(o.Roots, excludes, o.IncludeVideos, o.IncludeCloudOnly,
-            n => { if (!Console.IsOutputRedirected) Console.Write($"\r  found {n:N0} files..."); });
-        if (!Console.IsOutputRedirected) Console.Write("\r".PadRight(40) + "\r");
-
-        int imgCount = scan.Files.Count(f => f.Kind == MediaKind.Image);
-        int vidCount = scan.Files.Count - imgCount;
-        Console.WriteLine($"  {scan.Files.Count:N0} files: {imgCount:N0} photos, {vidCount:N0} videos");
-        if (scan.SkippedCloudOnly > 0)
-        {
-            Console.WriteLine($"  skipped {scan.SkippedCloudOnly:N0} cloud-only files (not downloaded). Use --include-cloud-only to download and include them.");
-        }
-
-        var cache = AnalysisCache.Load(o.CachePath);
-        var all = scan.Files.Select(cache.GetOrCreate).ToList();
-        cache.Prune(o.Roots, all.Select(m => m.Path).ToHashSet(StringComparer.OrdinalIgnoreCase));
-
-        using var autosave = new Timer(_ => { try { cache.Save(); } catch (IOException) { } }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
         try
         {
-            await AnalyzeImagesAsync(all, o.Threads, ct);
-            var videoAnalyzer = o.IncludeVideos ? VideoAnalyzer.TryCreate(o.FfmpegPath) : null;
-            if (o.IncludeVideos && vidCount > 0 && videoAnalyzer is null)
-            {
-                Console.WriteLine("  ffmpeg not found: videos get exact-duplicate checks only. Install it with: winget install Gyan.FFmpeg");
-            }
-
-            if (videoAnalyzer is not null) await AnalyzeVideosAsync(all, videoAnalyzer, Math.Max(1, o.Threads / 2), ct);
-            await HashCandidatesAsync(all, o.Threads, ct);
-
-            var results = Evaluate(all, o, scan, videoAnalyzer is not null);
-            cache.Save();
-
-            Console.WriteLine("Writing report ...");
-            var reportPath = await ReportWriter.WriteAsync(results, o, videoAnalyzer, ct);
+            var (results, reportPath) = await ScanCoreAsync(o, null, ct);
             PrintSummary(results, o.JunkThreshold, reportPath, total.Elapsed);
 
             if (o.OpenReport)
@@ -95,25 +52,124 @@ public static class ScanCommand
 
             return 0;
         }
+        catch (DirectoryNotFoundException e)
+        {
+            Console.Error.WriteLine($"error: {e.Message}");
+            return 2;
+        }
         catch (OperationCanceledException)
         {
             Console.WriteLine();
             Console.WriteLine("Cancelled. Progress so far is cached; run the same command again to resume.");
-            cache.Save();
             return 130;
         }
     }
 
-    private static async Task AnalyzeImagesAsync(List<MediaInfo> all, int threads, CancellationToken ct)
+    /// <summary>Scans and writes the standalone report and CSV without launching a browser.</summary>
+    public static async Task<ScanResults> ScanAsync(ScanOptions o, Action<ScanProgress> progress, CancellationToken ct,
+        Func<ScanResults, CancellationToken, Task>? beforeReport = null)
+        => (await ScanCoreAsync(o, progress, ct, beforeReport)).Results;
+
+    private static async Task<(ScanResults Results, string ReportPath)> ScanCoreAsync(
+        ScanOptions o, Action<ScanProgress>? progress, CancellationToken ct,
+        Func<ScanResults, CancellationToken, Task>? beforeReport = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        foreach (var r in o.Roots)
+        {
+            if (!Directory.Exists(r)) throw new DirectoryNotFoundException($"folder not found: {r}");
+        }
+
+        var console = progress is null;
+
+        Directory.CreateDirectory(o.OutDir);
+        File.WriteAllText(Path.Combine(o.OutDir, FileScanner.ReportMarker), "MediaSweep report folder; excluded from scans.\n");
+
+        if (console) Console.WriteLine($"Scanning {string.Join(", ", o.Roots)} ...");
+        progress?.Invoke(new("Finding media", 0, null));
+        var excludes = o.Excludes.Append(Path.GetFullPath(o.OutDir)).ToList();
+        var scan = FileScanner.Scan(o.Roots, excludes, o.IncludeVideos, o.IncludeCloudOnly, n =>
+        {
+            if (console && !Console.IsOutputRedirected) Console.Write($"\r  found {n:N0} files...");
+            progress?.Invoke(new("Finding media", n, null));
+        }, ct);
+
+        int imgCount = scan.Files.Count(f => f.Kind == MediaKind.Image);
+        int vidCount = scan.Files.Count - imgCount;
+        if (console)
+        {
+            if (!Console.IsOutputRedirected) Console.Write("\r".PadRight(40) + "\r");
+            Console.WriteLine($"  {scan.Files.Count:N0} files: {imgCount:N0} photos, {vidCount:N0} videos");
+            if (scan.SkippedCloudOnly > 0)
+            {
+                Console.WriteLine($"  skipped {scan.SkippedCloudOnly:N0} cloud-only files (not downloaded). Use --include-cloud-only to download and include them.");
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+        progress?.Invoke(new("Loading cache", 0, null));
+        var cache = AnalysisCache.Load(o.CachePath);
+        var all = scan.Files.Select(cache.GetOrCreate).ToList();
+        cache.Prune(o.Roots, all.Select(m => m.Path).ToHashSet(StringComparer.OrdinalIgnoreCase));
+
+        var videoAnalyzer = o.IncludeVideos ? VideoAnalyzer.TryCreate(o.FfmpegPath) : null;
+        var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        var autosave = AutoSaveAsync(cache, timer);
+        try
+        {
+            await AnalyzeImagesAsync(all, o.Threads, progress, ct);
+            if (console && o.IncludeVideos && vidCount > 0 && videoAnalyzer is null)
+            {
+                Console.WriteLine("  ffmpeg not found: videos get exact-duplicate checks only. Install it with: winget install Gyan.FFmpeg");
+            }
+
+            if (videoAnalyzer is not null) await AnalyzeVideosAsync(all, videoAnalyzer, Math.Max(1, o.Threads / 2), progress, ct);
+            await HashCandidatesAsync(all, o.Threads, progress, ct);
+        }
+        finally
+        {
+            // A slow periodic save must finish before the final save uses the same temporary file.
+            timer.Dispose();
+            await autosave;
+            progress?.Invoke(new("Saving analysis", 0, null));
+            cache.Save();
+        }
+
+        ct.ThrowIfCancellationRequested();
+        progress?.Invoke(new("Comparing media", 0, null));
+        var results = Evaluate(all, o, scan, videoAnalyzer is not null, ct);
+        if (beforeReport is not null)
+        {
+            ct.ThrowIfCancellationRequested();
+            await beforeReport(results, ct);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        if (console) Console.WriteLine("Writing report ...");
+        progress?.Invoke(new("Writing report", 0, null));
+        var reportPath = await ReportWriter.WriteAsync(results, o, ct);
+        return (results, reportPath);
+    }
+
+    private static async Task AutoSaveAsync(AnalysisCache cache, PeriodicTimer timer)
+    {
+        while (await timer.WaitForNextTickAsync())
+        {
+            try { cache.Save(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Retry at the final save. */ }
+        }
+    }
+
+    private static async Task AnalyzeImagesAsync(List<MediaInfo> all, int threads, Action<ScanProgress>? progress, CancellationToken ct)
     {
         var todo = all.Where(m => m.Kind == MediaKind.Image && !m.Analyzed && m.Error is null).ToList();
         if (todo.Count == 0)
         {
-            Console.WriteLine("  photos: all up to date (cached)");
+            if (progress is null) Console.WriteLine("  photos: all up to date (cached)");
             return;
         }
 
-        using var bar = new ProgressBar("analysing photos", todo.Count);
+        using var bar = new ProgressBar("Analysing photos", todo.Count, progress);
         await Parallel.ForEachAsync(todo, new ParallelOptions { MaxDegreeOfParallelism = threads, CancellationToken = ct }, (m, _) =>
         {
             try
@@ -130,16 +186,16 @@ public static class ScanCommand
         });
     }
 
-    private static async Task AnalyzeVideosAsync(List<MediaInfo> all, VideoAnalyzer analyzer, int threads, CancellationToken ct)
+    private static async Task AnalyzeVideosAsync(List<MediaInfo> all, VideoAnalyzer analyzer, int threads, Action<ScanProgress>? progress, CancellationToken ct)
     {
         var todo = all.Where(m => m.Kind == MediaKind.Video && !m.Analyzed && m.Error is null).ToList();
         if (todo.Count == 0)
         {
-            if (all.Any(m => m.Kind == MediaKind.Video)) Console.WriteLine("  videos: all up to date (cached)");
+            if (progress is null && all.Any(m => m.Kind == MediaKind.Video)) Console.WriteLine("  videos: all up to date (cached)");
             return;
         }
 
-        using var bar = new ProgressBar("analysing videos", todo.Count);
+        using var bar = new ProgressBar("Analysing videos", todo.Count, progress);
         await Parallel.ForEachAsync(todo, new ParallelOptions { MaxDegreeOfParallelism = threads, CancellationToken = ct }, async (m, token) =>
         {
             try
@@ -156,13 +212,13 @@ public static class ScanCommand
     }
 
     /// <summary>Only files that share a size with another file can be byte-identical, so only those get hashed.</summary>
-    private static async Task HashCandidatesAsync(List<MediaInfo> all, int threads, CancellationToken ct)
+    private static async Task HashCandidatesAsync(List<MediaInfo> all, int threads, Action<ScanProgress>? progress, CancellationToken ct)
     {
         var sameSize = all.GroupBy(m => m.Size).Where(g => g.Count() > 1).SelectMany(g => g).ToList();
         var needQuick = sameSize.Where(m => m.QuickHash is null).ToList();
         if (needQuick.Count > 0)
         {
-            using var bar = new ProgressBar("checking same-size files", needQuick.Count);
+            using var bar = new ProgressBar("Checking same-size files", needQuick.Count, progress);
             await Parallel.ForEachAsync(needQuick, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(threads, 8), CancellationToken = ct }, (m, _) =>
             {
                 try
@@ -192,12 +248,12 @@ public static class ScanCommand
             .ToList();
         if (needFull.Count > 0)
         {
-            using var bar = new ProgressBar("confirming duplicates", needFull.Count);
-            await Parallel.ForEachAsync(needFull, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(threads, 4), CancellationToken = ct }, (m, _) =>
+            using var bar = new ProgressBar("Confirming duplicates", needFull.Count, progress);
+            await Parallel.ForEachAsync(needFull, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(threads, 4), CancellationToken = ct }, async (m, token) =>
             {
                 try
                 {
-                    m.FullHash = ContentHasher.FullHash(m.Path);
+                    m.FullHash = await ContentHasher.FullHashAsync(m.Path, token);
                 }
                 catch (IOException e)
                 {
@@ -209,12 +265,11 @@ public static class ScanCommand
                 }
 
                 bar.Tick();
-                return ValueTask.CompletedTask;
             });
         }
     }
 
-    public static ScanResults Evaluate(List<MediaInfo> all, ScanOptions o, ScanResult scan, bool videosAnalyzed)
+    public static ScanResults Evaluate(List<MediaInfo> all, ScanOptions o, ScanResult scan, bool videosAnalyzed, CancellationToken ct = default)
     {
         LinkLivePhotos(all);
         foreach (var m in all) m.Junk = JunkScorer.Score(m);
@@ -228,7 +283,7 @@ public static class ScanCommand
         var photoCandidates = all.Where(m => m.Kind == MediaKind.Image && m.Analyzed && m.Quality is not null &&
                                              JunkScorer.UsableForMatching(m.Quality) && !redundant.Contains(m))
             .ToList();
-        var similarPhotos = Grouper.SimilarImages(photoCandidates, o.Similarity);
+        var similarPhotos = Grouper.SimilarImages(photoCandidates, o.Similarity, ct);
 
         // Bursts give us a reference: a shot far softer than its sibling is the blurry take, even when its
         // absolute numbers look fine (inherently smooth scenes can't be judged on their own).
@@ -248,7 +303,7 @@ public static class ScanCommand
         var videoCandidates = all.Where(m => m.Kind == MediaKind.Video && m.Analyzed && m.Frames is { Length: > 0 } f &&
                                              f.Count(JunkScorer.UsableForMatching) * 2 > f.Length && !redundant.Contains(m))
             .ToList();
-        var similarVideos = Grouper.SimilarVideos(videoCandidates, o.Similarity);
+        var similarVideos = Grouper.SimilarVideos(videoCandidates, o.Similarity, ct);
 
         var junk = all.Where(m => m.Junk is { Score: >= 0.35 })
             .OrderByDescending(m => m.Junk!.Score)

@@ -37,12 +37,13 @@ public static class ImageAnalyzer
         m.Error = null;
     }
 
-    public static void WriteThumbnail(string source, string target, int size)
+    /// <summary>Upright, reduced image for the desktop viewer and local model. Never written to disk.</summary>
+    public static byte[] Preview(string path, int maxSide)
     {
-        using var img = Load(source, size, out _, out _, out _);
+        using var img = Load(path, maxSide, out _, out _, out _);
         img.Strip();
-        img.Quality = 72;
-        img.Write(target, MagickFormat.Jpeg);
+        img.Quality = 86;
+        return img.ToByteArray(MagickFormat.Jpeg);
     }
 
     /// <summary>

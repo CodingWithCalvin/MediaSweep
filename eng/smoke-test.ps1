@@ -29,11 +29,14 @@ function Assert-That([bool] $ok, [string] $what) {
 
 try {
     & (Join-Path $root 'tools/make-samples.ps1') -Out $lib -SyntheticPhotos:$SyntheticPhotos
+    $specialPhoto = Join-Path $lib 'Backup\Photo 100% #1 %41.jpg'
+    Copy-Item -LiteralPath (Join-Path $lib 'Phone\LivePhotos\IMG_0001.jpg') -Destination $specialPhoto
     Invoke-MediaSweep scan $lib --out $out
     Write-Host ''
     Write-Host 'Checks:'
 
     Assert-That (Test-Path (Join-Path $out 'report.html')) 'report.html written'
+    Assert-That (-not (Test-Path -LiteralPath (Join-Path $out 'thumbs'))) 'no thumbnail directory created'
 
     $rows = @{}
     Import-Csv (Join-Path $out 'analysis.csv') | ForEach-Object { $rows[($_.path -replace '^.*?\\library\\', '')] = $_ }
@@ -53,6 +56,17 @@ try {
 
     $html = Get-Content (Join-Path $out 'report.html') -Raw
     $data = [regex]::Match($html, '<script id="data" type="application/json">(.*?)</script>', 'Singleline').Groups[1].Value | ConvertFrom-Json
+    $photo = $data.files | Where-Object path -eq $specialPhoto
+    Assert-That ($photo.url -like 'file:*/Photo%20100%25%20%231%20%2541.jpg') 'photo URL escapes spaces, percent and hash'
+    Assert-That ($data.files.path -contains (Join-Path $lib 'Videos\pocket_video.mp4')) 'video included in report'
+    Assert-That ($html -notmatch 'data:image/') 'no embedded image data'
+    $invalid = @($data.files | Where-Object {
+        $uri = [uri]::new($_.url)
+        !$uri.IsFile -or $uri.LocalPath -cne $_.path -or
+        $_.PSObject.Properties.Name -contains 'thumb' -or $_.PSObject.Properties.Name -contains 'preview'
+    })
+    Assert-That ($invalid.Count -eq 0) "each review item references only its original file ($($invalid.Count) invalid)"
+
     Assert-That ($data.exact.Count -ge 4) "exact duplicate sets found ($($data.exact.Count))"
     Assert-That ($data.videos.Count -ge 1) "re-encoded video matched as similar ($($data.videos.Count))"
     $resaved = @($data.similar | ForEach-Object { $_.items } | Where-Object { $data.files[$_.id].name -like '*_whatsapp.jpg' })

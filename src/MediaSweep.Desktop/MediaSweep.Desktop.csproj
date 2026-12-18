@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>MediaSweep.ico</ApplicationIcon>
+    <Version>0.1.0</Version>
+    <Company>Coding With Calvin</Company>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="MediaSweep.Desktop.Tests" />
+    <ProjectReference Include="../MediaSweep/MediaSweep.csproj" />
+    <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

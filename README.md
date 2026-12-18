@@ -1,10 +1,35 @@
 # MediaSweep
 
-**🧹 Find duplicate and junk photos/videos, review them in your browser, then quarantine what you don't want. Nothing is ever deleted.**
+**Find duplicate and accidental photos and videos, review them in a Windows desktop app, then move your picks to a reversible quarantine.**
 
 [![License](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)](LICENSE) [![Build](https://img.shields.io/github/actions/workflow/status/CodingWithCalvin/MediaSweep/build.yml?branch=main&style=for-the-badge&label=Build)](https://github.com/CodingWithCalvin/MediaSweep/actions/workflows/build.yml)
 
 ---
+
+## Windows desktop app
+
+Extract the **MediaSweep-Windows-x64** artifact from a Windows build and open **MediaSweep.Desktop.exe**. Keep the other files in the extracted folder. The build includes the .NET runtime. For video previews and visual matching, install ffmpeg and ffprobe on `PATH` before opening the app. Without them, videos still get exact duplicate checks.
+
+To run from this checkout on Windows with the .NET 10 SDK, use `dotnet run --project src/MediaSweep.Desktop -c Release`.
+
+1. Choose **New scan**, browse to one or more folders, and select **Start scan**. Subfolders are included. Cloud-only files and AI review are off by default.
+2. Follow **Progress** or cancel the scan. **Scan history** keeps each run, including its settings and activity. **Scan again** copies the name, folders, and checkboxes into a new scan. Change the options, including AI review, before starting. New runs use the current settings and reuse analysis for unchanged files.
+3. In **Results**, choose a category, search paths, or adjust the junk score. Photos and sampled video frames load on demand. Select a row for a larger preview and use **Open file** to view the original or play a video. Extra exact copies and near-identical re-saves start checked. AI flags and junk scores alone never select a file. Picks are saved across categories and restarts.
+4. In **Move preview**, check the full list, including linked Live Photo clips. Choose a dedicated new, empty, or existing MediaSweep quarantine folder. Confirm **Move to quarantine** to move files. The app checks sizes and modification times, skips changed or missing files, and shows individual failures. It does not overwrite occupied paths.
+5. To restore files, reopen that scan, go to **Move preview**, choose the move by date and select **Undo move**. If the original location is occupied, the file stays in quarantine. Resolve the conflict and retry. Each move also writes a CLI-compatible manifest.
+
+**Open report** opens the original HTML snapshot. **Report folder** also contains `analysis.csv`. The desktop app stores settings, caches, paths, review notes, reports, selections, and move history under `%LOCALAPPDATA%\MediaSweep`. Keep that folder private. Thumbnails stay in memory. Desktop previews follow moves recorded in the same scan. Standalone HTML uses original paths and has its own selection.
+
+### Optional local photo review
+
+In **Settings → Local models**, choose an engine and save its settings. The setup and Windows controls follow Mutt Stack’s Scout. MediaSweep uses vision models to check for covered lenses, pocket shots, or accidental framing that ordinary focus and exposure scores can miss.
+
+- **Managed llama.cpp** — Choose **llama.cpp** and **Let MediaSweep launch llama-server**. Choose a model storage folder. To prepare the bundled profile, enable model and runtime downloads and experimental models, then click **Download / verify profile and runtime**. This downloads a pinned [SmolVLM 500M model and vision projector](https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/tree/72e986006ef53e37cdd3f6d4241c90b0f01df376) (546 MB) and [llama.cpp b11908](https://github.com/ggml-org/llama.cpp/releases/tag/b11908). MediaSweep verifies sizes and SHA-256 hashes. Downloads at scan time require separate opt-in. The managed server starts for review and stops afterward.
+- **Custom GGUF files** — Select a vision model and its matching `mmproj` file. Prepare the runtime with the runtime-only button. Compatibility depends on the pair. Zero GPU layers selects CPU. Positive values use Vulkan and require a compatible driver. Generation threads, prompt threads, context size, and request timeout are configurable.
+- **Existing llama.cpp** — Select **Use a running server on this PC** and its loopback port. Use a trusted local, vision-enabled llama-server with its matching projector.
+- **Ollama** — Install [Ollama for Windows](https://ollama.com/download/windows), choose **Start or check Ollama**, then select an installed vision model. **Download Gemma 3 4B** optionally prepares [Gemma 3 4B](https://ollama.com/library/gemma3:4b) through Ollama. The app checks for local vision capability on port 11434.
+
+Enable **AI review for this scan** only when you want it. The app sends reduced JPEGs with metadata stripped to the selected local server. It has no cloud fallback. **Skip AI review** keeps completed checks and finishes the normal report. A model failure also leaves the standard results available. Model suggestions are experimental. Check **AI flags** and the explanation for each photo before deciding.
 
 ## ✨ Features
 
@@ -24,7 +49,7 @@
 - ⚡ **Incremental**: results are cached by path + size + modified time, so a re-scan only analyses new or changed files
 - 🧾 **Formats**: JPEG, PNG, HEIC/HEIF, AVIF, WebP, GIF, BMP, TIFF, camera RAW (DNG, CR2/CR3, NEF, ARW, ORF, RW2, RAF…) via ImageMagick; MP4, MOV, MKV, AVI, WMV, 3GP, MTS… via ffmpeg
 
-## 🛠️ Installation
+## 🛠️ Optional command-line installation
 
 Requirements:
 
@@ -47,7 +72,7 @@ Or run it without installing:
 dotnet run --project src/MediaSweep -c Release -- scan "D:\Photos"
 ```
 
-## 🚀 Usage
+## 🚀 Command-line usage
 
 1. **Scan** one or more folders. This only reads; it writes a report folder.
 
@@ -55,7 +80,9 @@ dotnet run --project src/MediaSweep -c Release -- scan "D:\Photos"
    mediasweep scan "D:\Photos" "$env:USERPROFILE\Pictures" --out "D:\mediasweep-report" --open
    ```
 
-2. **Review** `report.html`. Tabs: *Exact duplicates*, *Similar photos*, *Similar videos*, *Likely junk*, *Unreadable*.
+2. **Review** `report.html` in a local browser with access to the scanned folders. Tabs: *Exact duplicates*, *Similar photos*, *Similar videos*, *Likely junk*, *Unreadable*.
+   - The grid and enlarged view load photos and videos directly from their original paths. MediaSweep writes no thumbnails or embedded media. The report folder contains `report.html`, `analysis.csv` and, by default, `cache.json`.
+   - Keep the originals accessible, including any network drives. A hosted or sandboxed viewer can block local files. For formats your browser cannot display, use the original path shown in the report.
    - ✅ Extra exact copies and near-identical re-saves are pre-selected; burst shots, edits and junk are left for you to pick.
    - 🔍 Click a thumbnail to see it large (or play the video).
    - 🎚️ On *Likely junk*, drag the minimum score to widen or narrow the list, then *Select all shown*.
@@ -109,7 +136,7 @@ Signals combine as independent probabilities into a 0–100 junk score.
 
 ## ⚠️ Limitations
 
-- 🤖 Junk detection is heuristic, not AI. It reliably catches black, blank, blurry and uniform-texture shots. A *sharp, well-lit* accidental photo of something with real structure (half a couch, a random toy) looks like a normal photo to it. That's what the review step is for.
+- 🤖 The standard junk score uses image measurements. A sharp accidental photo can score like a normal photo. Optional desktop AI checks provide a separate opinion and can make mistakes.
 - 🎨 Intentionally soft images (heavy bokeh art shots, fog, abstract wallpapers) can score as "slightly out of focus".
 - ✂️ Crops and rotations aren't matched as similar (the aspect ratio must match).
 - ⏱️ First scan speed is roughly 10 photos/second on a 12-core machine with 4K JPEGs (HEIC and RAW are slower); videos take a few seconds each. Re-scans are near-instant.
@@ -120,7 +147,7 @@ Contributions are welcome! Commits and PR titles follow [Conventional Commits](h
 
 ### Development Setup
 
-1. 📥 Clone the repository and install the .NET 10 SDK and ffmpeg (`winget install Gyan.FFmpeg`)
+1. 📥 Clone the repository on Windows and install the .NET 10 SDK and ffmpeg (`winget install Gyan.FFmpeg`). The CLI project can still be built separately.
 2. 🔨 Build:
 
    ```powershell
@@ -131,7 +158,10 @@ Contributions are welcome! Commits and PR titles follow [Conventional Commits](h
 
    ```powershell
    ./eng/smoke-test.ps1
+   dotnet run --project tests/MediaSweep.Desktop.Tests -c Release --no-build
    ```
+
+   Desktop tests use temporary libraries and simulated model responses. Add `-- --screenshots artifacts/ui-check` on an interactive Windows desktop to exercise the WPF workflow. Use `-- --live-model artifacts/model-test` for a live CPU check with a generated image. That option downloads and verifies the pinned model and runtime if missing.
 
 4. 🖼️ To eyeball the report, generate the sample library yourself and scan it. `tools/make-samples.ps1` uses the Windows 11 wallpapers as "real" photos (or generated stand-ins with `-SyntheticPhotos`) and plants exact copies, WhatsApp-style re-saves, bursts, blurred/motion-blurred/dark/blown-out shots, carpet/ceiling/finger shots, pocket/floor/accidental videos, a Live Photo pair and broken files:
 

@@ -1,0 +1,398 @@
+
+<Window x:Class="MediaSweep.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:MediaSweep.Desktop"
+        Title="MediaSweep" Width="1440" Height="920" MinWidth="1000" MinHeight="640"
+        WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize"
+        Background="{StaticResource CanvasBrush}" Foreground="#F0F4FA" Closing="OnClosing">
+  <WindowChrome.WindowChrome>
+    <WindowChrome CaptionHeight="38" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+  </WindowChrome.WindowChrome>
+  <Grid x:Name="Shell" Background="{StaticResource CanvasBrush}">
+    <Grid.RowDefinitions><RowDefinition Height="38"/><RowDefinition/></Grid.RowDefinitions>
+    <DockPanel>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True">
+        <Button Content="—" Width="46" Padding="0" Click="Minimize" AutomationProperties.Name="Minimize"/>
+        <Button Content="□" Width="46" Padding="0" Click="Maximize" AutomationProperties.Name="Maximize or restore"/>
+        <Button Content="×" Width="46" Padding="0" Click="ExitApp" AutomationProperties.Name="Close"/>
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Margin="16,0" VerticalAlignment="Center">
+        <ContentControl ContentTemplate="{StaticResource Mark}" Width="18" Height="18"/>
+        <TextBlock Text="MEDIASWEEP" FontSize="10" Foreground="#7E91AB" Margin="9,0,0,0" VerticalAlignment="Center"/>
+      </StackPanel>
+    </DockPanel>
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="240"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Border Background="#0E151F" BorderBrush="#2B3C51" BorderThickness="0,0,1,0" Padding="14,26,14,20">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top">
+            <StackPanel Orientation="Horizontal" Margin="10,0,0,26">
+              <ContentControl ContentTemplate="{StaticResource Mark}" Width="30" Height="30"/>
+              <TextBlock Text="MediaSweep" VerticalAlignment="Center" Margin="10,0,0,0" FontSize="21" FontWeight="SemiBold"/>
+            </StackPanel>
+            <Button x:Name="NewButton" Content="+  New scan" Style="{StaticResource Primary}" Margin="0,0,0,26" Click="NewScan"/>
+            <TextBlock Text="SCAN HISTORY" Foreground="#7E91AB" FontSize="10" Margin="14,0,0,10"/>
+          </StackPanel>
+          <StackPanel DockPanel.Dock="Bottom">
+            <Border BorderBrush="#2B3C51" BorderThickness="0,1,0,0" Margin="0,14"/>
+            <Button x:Name="SettingsButton" Style="{StaticResource NavButton}" Click="ShowSettings">
+              <StackPanel Orientation="Horizontal">
+                <Path Style="{StaticResource LineIcon}" Data="{StaticResource SettingsIcon}" Margin="0,0,12,0"/>
+                <TextBlock Text="Settings"/>
+              </StackPanel>
+            </Button>
+            <TextBlock x:Name="Version" Foreground="#7E91AB" FontSize="10" Margin="14,8,0,0"/>
+          </StackPanel>
+          <Grid>
+            <TextBlock x:Name="NoHistory" Margin="14,10" Style="{StaticResource Hint}" Text="Your scans will appear here."/>
+            <ListBox x:Name="History" SelectionChanged="OpenRun" Background="Transparent" Foreground="#D1E7FF" BorderThickness="0"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+              <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                  <Setter Property="Margin" Value="0,0,0,6"/>
+                  <Setter Property="Template">
+                    <Setter.Value>
+                      <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Tile" Background="Transparent" CornerRadius="4" Padding="12,14" BorderThickness="2,0,0,0" BorderBrush="Transparent">
+                          <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tile" Property="Background" Value="#172536"/></Trigger>
+                          <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Tile" Property="Background" Value="#192E46"/>
+                            <Setter TargetName="Tile" Property="BorderBrush" Value="#78B8FF"/>
+                          </Trigger>
+                        </ControlTemplate.Triggers>
+                      </ControlTemplate>
+                    </Setter.Value>
+                  </Setter>
+                </Style>
+              </ListBox.ItemContainerStyle>
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel ToolTip="{Binding Library}">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding Label}" FontSize="12" Foreground="#9AADC5" Margin="0,6,0,0"/>
+                    <TextBlock Text="{Binding Date}" FontSize="11" Foreground="#7E91AB" Margin="0,5,0,0"/>
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </Grid>
+        </DockPanel>
+      </Border>
+      <Grid Grid.Column="1" Margin="24,16,24,14">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <StackPanel x:Name="Header" Margin="0,0,0,12">
+          <DockPanel Margin="0,0,0,12">
+            <StackPanel x:Name="RunButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button x:Name="ReportButton" Content="Open report" Click="OpenReport"/>
+              <Button x:Name="FolderButton" Content="Report folder" Click="OpenFolder"/>
+              <Button x:Name="RescanButton" Content="Scan again" Click="SetupAgain" Margin="0"/>
+            </StackPanel>
+            <StackPanel Margin="0,0,16,0">
+              <TextBlock x:Name="TitleText" Text="New scan" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              <TextBlock x:Name="SourceText" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                         Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,4,0,0"/>
+            </StackPanel>
+          </DockPanel>
+          <WrapPanel x:Name="Tabs">
+            <Button Tag="SetupPage" Click="Navigate" Style="{StaticResource WorkspaceTabActive}">
+              <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource LibraryIcon}" Margin="0,0,8,0"/><TextBlock Text="Overview &amp; setup"/></StackPanel>
+            </Button>
+            <Button x:Name="ProgressTab" Tag="ProgressPage" Click="Navigate" Style="{StaticResource WorkspaceTab}">
+              <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource ActivityIcon}" Margin="0,0,8,0"/><TextBlock Text="Progress"/></StackPanel>
+            </Button>
+            <Button x:Name="ResultsTab" Tag="ResultsPage" Click="Navigate" Style="{StaticResource WorkspaceTab}">
+              <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource ResultsIcon}" Margin="0,0,8,0"/><TextBlock Text="Results"/></StackPanel>
+            </Button>
+            <Button x:Name="MovesTab" Tag="MovesPage" Click="Navigate" Style="{StaticResource WorkspaceTab}">
+              <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource MoveIcon}" Margin="0,0,8,0"/><TextBlock Text="Move preview"/></StackPanel>
+            </Button>
+          </WrapPanel>
+        </StackPanel>
+
+        <Grid Grid.Row="1" x:Name="Pages">
+          <ScrollViewer x:Name="SetupPage" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+              <TextBlock Text="Overview and setup" Style="{StaticResource Heading}"/>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*" MinWidth="220" MaxWidth="350"/></Grid.ColumnDefinitions>
+                <StackPanel>
+                  <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                    <StackPanel>
+                      <TextBlock Text="1 · Source folders" Style="{StaticResource Section}"/>
+                      <TextBlock Text="Scan name" Style="{StaticResource Hint}"/>
+                      <TextBox x:Name="ScanName" MaxLength="120" AutomationProperties.Name="Scan name"/>
+                      <TextBlock Text="Folders to scan, one per line" Style="{StaticResource Hint}"/>
+                      <DockPanel>
+                        <Button DockPanel.Dock="Right" Margin="10,5,0,14" VerticalAlignment="Top" Click="PickFolders">
+                          <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource FolderIcon}" Margin="0,0,8,0"/><TextBlock Text="Browse"/></StackPanel>
+                        </Button>
+                        <TextBox x:Name="Sources" AcceptsReturn="True" MinLines="2" MaxLines="5" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Source folders"/>
+                      </DockPanel>
+                      <TextBlock Style="{StaticResource Hint}" Text="Includes subfolders. MediaSweep skips its own reports and quarantine folders."/>
+                    </StackPanel>
+                  </Border>
+                  <Border Style="{StaticResource Card}" Margin="0,0,0,16">
+                    <StackPanel>
+                      <TextBlock Text="2 · Scan options" Style="{StaticResource Section}"/>
+                      <CheckBox x:Name="IncludeVideos" Content="Include videos" IsChecked="True"/>
+                      <CheckBox x:Name="IncludeCloud" Content="Download and scan cloud-only files" Margin="0,6"/>
+                      <CheckBox x:Name="UseVision" Content="AI review for this scan"/>
+                      <TextBlock x:Name="ModelHint" Style="{StaticResource Hint}" Margin="32,5,0,0"/>
+                    </StackPanel>
+                  </Border>
+                  <Button x:Name="ScanButton" Style="{StaticResource Primary}" Click="StartScan" HorizontalAlignment="Right" Margin="0,0,0,16">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Style="{StaticResource LineIcon}" Data="{StaticResource SearchIcon}" Margin="0,0,10,0"/>
+                      <TextBlock x:Name="ScanLabel" Text="Start scan"/>
+                      <Path Style="{StaticResource LineIcon}" Data="{StaticResource ArrowIcon}" Margin="16,0,0,0"/>
+                    </StackPanel>
+                  </Button>
+                </StackPanel>
+                <Border Grid.Column="2" BorderBrush="#34465D" BorderThickness="1,0,0,0" Padding="22,4,4,0" VerticalAlignment="Top">
+                  <StackPanel>
+                    <TextBlock Text="SCAN ACTIVITY" Foreground="#9EADC0" FontSize="11"/>
+                    <TextBlock x:Name="OverviewActivity" Margin="0,12,0,18" TextWrapping="Wrap" FontSize="13" LineHeight="20"/>
+                    <Border BorderThickness="0,1,0,0" BorderBrush="#34465D" Margin="0,0,0,18"/>
+                    <StackPanel Orientation="Horizontal">
+                      <Path Style="{StaticResource LineIcon}" Data="{StaticResource ModelIcon}" Stroke="{StaticResource AccentBrush}" Margin="0,0,12,0"/>
+                      <TextBlock Text="Analysis" FontWeight="SemiBold"/>
+                    </StackPanel>
+                    <TextBlock x:Name="EngineInfo" Style="{StaticResource Hint}" Margin="0,12"/>
+                    <Button Click="ShowSettings" HorizontalAlignment="Left" Content="Model settings"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,26,0,8">
+                      <Path Style="{StaticResource LineIcon}" Data="{StaticResource ShieldIcon}" Stroke="{StaticResource AccentBrush}" Margin="0,0,12,0"/>
+                      <TextBlock Text="Reversible moves" FontWeight="SemiBold"/>
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource Hint}" Text="Scanning leaves originals in place. Confirm a move to quarantine files, then undo it from this scan’s history."/>
+                  </StackPanel>
+                </Border>
+              </Grid>
+            </StackPanel>
+          </ScrollViewer>
+
+          <DockPanel x:Name="ProgressPage" Visibility="Collapsed">
+            <StackPanel DockPanel.Dock="Top">
+              <TextBlock Text="Processing activity" Style="{StaticResource Heading}"/>
+              <Border Style="{StaticResource Card}" Margin="0,0,0,16">
+                <DockPanel>
+                  <Button x:Name="SkipVision" DockPanel.Dock="Right" Click="SkipReview" Content="Skip AI review" Visibility="Collapsed" Margin="10,0,0,0"/>
+                  <Button x:Name="CancelScan" DockPanel.Dock="Right" Click="CancelWork" Content="Cancel scan" Margin="22,0,0,0"/>
+                  <StackPanel>
+                    <TextBlock x:Name="Stage" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <ProgressBar x:Name="Meter" Height="6" Margin="0,12,0,0" Foreground="{StaticResource AccentBrush}"/>
+                  </StackPanel>
+                </DockPanel>
+              </Border>
+            </StackPanel>
+            <TextBox x:Name="ActivityLog" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Scan activity"/>
+          </DockPanel>
+
+
+          <DockPanel x:Name="ResultsPage" Visibility="Collapsed">
+            <StackPanel DockPanel.Dock="Top">
+              <UniformGrid Columns="4" Margin="0,0,-8,12">
+                <Border Style="{StaticResource Stat}"><TextBlock x:Name="TotalStat"/></Border>
+                <Border Style="{StaticResource Stat}"><TextBlock x:Name="ExactStat" Foreground="#A6CFFF"/></Border>
+                <Border Style="{StaticResource Stat}"><TextBlock x:Name="SimilarStat"/></Border>
+                <Border Style="{StaticResource Stat}"><TextBlock x:Name="JunkStat" Foreground="#F9CA7C"/></Border>
+              </UniformGrid>
+              <TextBlock x:Name="ResultWarning" Foreground="#F9CA7C" Margin="0,0,0,10" TextWrapping="Wrap"/>
+              <DockPanel Margin="0,0,0,10">
+                <ComboBox x:Name="Filter" Width="220" SelectionChanged="FilterResults" AutomationProperties.Name="Findings" DockPanel.Dock="Left" Margin="0,0,12,0"/>
+                <StackPanel DockPanel.Dock="Right" x:Name="JunkFilter" Orientation="Horizontal" Margin="12,0,0,0">
+                  <TextBlock Text="{Binding Value, ElementName=Threshold, StringFormat='Minimum {0:F0}'}" VerticalAlignment="Center"/>
+                  <Slider x:Name="Threshold" Minimum="35" Maximum="100" Value="50" Width="120" Margin="8,0,0,0" VerticalAlignment="Center" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="FilterResults" AutomationProperties.Name="Minimum junk score"/>
+                </StackPanel>
+                <Button Content="Clear" DockPanel.Dock="Right" Click="ClearSearch" Padding="10,6" Margin="8,0,0,0"/>
+                <Grid>
+                  <TextBox x:Name="Search" Margin="0" TextChanged="FilterResults" AutomationProperties.Name="Search files"/>
+                  <TextBlock IsHitTestVisible="False" Text="Search filenames and folders" Foreground="#9EADC0" Margin="14,0" VerticalAlignment="Center">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Search}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                </Grid>
+              </DockPanel>
+            </StackPanel>
+            <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+              <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" Click="GoToMoves" Margin="8,0,0,0">
+                <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource MoveIcon}" Margin="0,0,10,0"/><TextBlock Text="Move preview"/></StackPanel>
+              </Button>
+              <Button DockPanel.Dock="Left" x:Name="PickShown" Click="SelectShown" Content="Select suggested"/>
+              <Button DockPanel.Dock="Left" Click="ClearSelection" Content="Clear selection"/>
+              <TextBlock x:Name="SelectionCount" VerticalAlignment="Center" Style="{StaticResource Hint}" Margin="6,0"/>
+            </DockPanel>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="2*" MinWidth="250"/></Grid.ColumnDefinitions>
+              <Grid>
+                <DataGrid x:Name="GridResults" RowHeight="76" CanUserSortColumns="False" EnableRowVirtualization="True"
+                          SelectionChanged="ShowDetail" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="Review files">
+                  <DataGrid.Columns>
+                    <DataGridTemplateColumn Header="Move" Width="56">
+                      <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                          <CheckBox IsChecked="{Binding Selected, Mode=OneWay}" IsEnabled="{Binding CanSelect}" Click="ToggleFile"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="{Binding File.Name}"/>
+                        </DataTemplate>
+                      </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="Preview" Width="95">
+                      <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                          <Grid Margin="4,6" Background="#101720">
+                            <local:MediaPreview FilePath="{Binding CurrentPath}" Duration="{Binding File.Dur}" MaxSide="180" Stretch="Uniform"/>
+                          </Grid>
+                        </DataTemplate>
+                      </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="File" Width="*" MinWidth="120">
+                      <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                          <StackPanel VerticalAlignment="Center" Margin="10,0" ToolTip="{Binding File.Path}">
+                            <TextBlock Text="{Binding File.Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding Info}" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="#C0CEE0" Margin="0,5,0,0"/>
+                          </StackPanel>
+                        </DataTemplate>
+                      </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="Finding" Binding="{Binding Verdict}" Width="135" ElementStyle="{StaticResource CellText}"/>
+                  </DataGrid.Columns>
+                </DataGrid>
+                <TextBlock x:Name="NoMatches" Style="{StaticResource Hint}" Text="No matching files." HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Grid>
+              <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Center" Background="Transparent"/>
+              <Border Grid.Column="2" Style="{StaticResource Card}" Margin="0" Padding="14">
+                <Grid x:Name="DetailPanel">
+                  <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                  <Grid Background="#0E151F">
+                    <local:MediaPreview x:Name="DetailPreview" FilePath="{Binding CurrentPath}" Duration="{Binding File.Dur}" MaxSide="1024" Stretch="Uniform"/>
+                    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9EADC0" Text="Preview unavailable">
+                      <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                          <Setter Property="Visibility" Value="Collapsed"/>
+                          <Style.Triggers><DataTrigger Binding="{Binding Unavailable, ElementName=DetailPreview}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                        </Style>
+                      </TextBlock.Style>
+                    </TextBlock>
+                  </Grid>
+                  <ScrollViewer Grid.Row="1" MaxHeight="175" VerticalScrollBarVisibility="Auto" Margin="0,12,0,0">
+                    <StackPanel>
+                      <TextBlock Text="{Binding File.Name}" TextWrapping="Wrap" FontSize="16" FontWeight="SemiBold"/>
+                      <TextBlock Text="{Binding File.Dir}" TextWrapping="Wrap" Style="{StaticResource Hint}" Margin="0,5"/>
+                      <TextBlock Text="{Binding File.Taken}" Style="{StaticResource Hint}"/>
+                      <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" Foreground="#BBD8FF" Margin="0,7,0,0"/>
+                    </StackPanel>
+                  </ScrollViewer>
+                  <WrapPanel Grid.Row="2" Margin="0,10,0,0">
+                    <Button Content="Open file" Click="OpenMedia" Padding="12,7"/>
+                    <Button Content="Show in folder" Click="RevealMedia" Padding="12,7"/>
+                  </WrapPanel>
+                </Grid>
+              </Border>
+            </Grid>
+          </DockPanel>
+
+          <DockPanel x:Name="MovesPage" Visibility="Collapsed">
+            <StackPanel DockPanel.Dock="Top">
+              <DockPanel Margin="0,0,0,14">
+                <Button Content="Refresh preview" Click="RefreshMoves" DockPanel.Dock="Right" Margin="10,0,0,0"/>
+                <ComboBox x:Name="BatchChoice" SelectionChanged="ChooseBatch" AutomationProperties.Name="Move history"/>
+              </DockPanel>
+              <StackPanel x:Name="DestinationPanel">
+                <TextBlock Text="Quarantine folder" FontWeight="SemiBold"/>
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Content="Browse" Click="PickDestination" Margin="10,5,0,8"/>
+                  <TextBox x:Name="Destination" TextChanged="DestinationChanged" Margin="0,5,0,8" AutomationProperties.Name="Quarantine folder"/>
+                </DockPanel>
+                <TextBlock Style="{StaticResource Hint}" Text="Choose a new, empty or existing MediaSweep quarantine folder. Original paths are preserved inside it."/>
+              </StackPanel>
+              <TextBlock x:Name="MoveHint" Margin="0,12" TextWrapping="Wrap" Foreground="#BBD8FF"/>
+              <TextBox x:Name="MoveIssues" Foreground="#F9CA7C" MaxHeight="110" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/>
+            </StackPanel>
+            <DockPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
+              <Button DockPanel.Dock="Right" x:Name="ApplyButton" Style="{StaticResource Primary}" Click="ApplyMoves" Margin="8,0,0,0"/>
+              <Button DockPanel.Dock="Left" Content="Back to results" Tag="ResultsPage" Click="Navigate"/>
+              <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center" Text="Existing files are never overwritten."/>
+            </DockPanel>
+            <DataGrid x:Name="MoveGrid" AutomationProperties.Name="File moves">
+              <DataGrid.Columns>
+                <DataGridTextColumn Header="Original location" Binding="{Binding From}" Width="*" ElementStyle="{StaticResource CellText}"/>
+                <DataGridTextColumn Header="Quarantine location" Binding="{Binding To}" Width="*" ElementStyle="{StaticResource CellText}"/>
+                <DataGridTextColumn x:Name="RestoredColumn" Header="Restored" Binding="{Binding Restored}" Width="90" ElementStyle="{StaticResource CellText}"/>
+              </DataGrid.Columns>
+            </DataGrid>
+          </DockPanel>
+
+          <DockPanel x:Name="SettingsPage" Visibility="Collapsed">
+            <StackPanel DockPanel.Dock="Top">
+              <Button x:Name="BackButton" Content="← Back to scan" Click="Back" HorizontalAlignment="Left" Margin="0,0,0,14"/>
+              <TextBlock Text="Settings" Style="{StaticResource Heading}"/>
+            </StackPanel>
+            <Button DockPanel.Dock="Bottom" x:Name="SaveButton" Style="{StaticResource Primary}" Content="Save settings" Click="SaveSettings" Margin="0,12,0,0" HorizontalAlignment="Left"/>
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <StackPanel>
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                  <StackPanel>
+                    <TextBlock Text="Local models" Style="{StaticResource Section}"/>
+                    <TextBlock Style="{StaticResource Hint}" Text="Check reduced photos on this PC for covered lenses, pocket shots and accidental framing. You choose whether to run AI on each scan. Model flags never select files."/>
+                    <ComboBox x:Name="EngineChoice" AutomationProperties.Name="Local inference engine" SelectionChanged="ChangeEngine" Margin="0,12,0,0">
+                      <ComboBoxItem Content="Ollama"/>
+                      <ComboBoxItem Content="llama.cpp · Managed or existing local server"/>
+                    </ComboBox>
+                    <StackPanel x:Name="OllamaPanel">
+                    <WrapPanel Margin="0,14,0,10" x:Name="ModelButtons">
+                      <Button Content="Start or check Ollama" Click="CheckModels"/>
+                      <Button Content="Download Gemma 3 4B" Click="PrepareModel"/>
+                      <Button Content="Get Ollama for Windows" Click="OllamaSite"/>
+                    </WrapPanel>
+                    <DockPanel>
+                      <Button DockPanel.Dock="Right" x:Name="CancelModel" Click="CancelWork" Content="Cancel" Visibility="Collapsed"/>
+                      <TextBlock x:Name="ModelStatus" Foreground="#BBD8FF" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <TextBlock Text="Installed vision model" Margin="0,16,0,8"/>
+                    <ComboBox x:Name="Models" AutomationProperties.Name="Installed vision model"/>
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+                <local:ManagedSettings x:Name="ManagedPanel" Visibility="Collapsed"/>
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                  <StackPanel>
+                    <TextBlock Text="Scan defaults" Style="{StaticResource Section}"/>
+                    <UniformGrid Columns="2">
+                      <StackPanel Margin="0,0,12,0">
+                        <TextBlock Text="Similarity distance (0–20)"/>
+                        <TextBox x:Name="Similarity" AutomationProperties.Name="Similarity distance"/>
+                      </StackPanel>
+                      <StackPanel>
+                        <TextBlock Text="Parallel workers (1–64)"/>
+                        <TextBox x:Name="Workers" AutomationProperties.Name="Parallel workers"/>
+                      </StackPanel>
+                    </UniformGrid>
+                    <TextBlock Style="{StaticResource Hint}" Text="Lower the distance for stricter matches. Use fewer workers for network drives." Margin="0,0,0,14"/>
+                    <TextBlock Text="Exclude folders or text in paths, one per line"/>
+                    <TextBox x:Name="Exclusions" AcceptsReturn="True" MinLines="2" MaxLines="5" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Exclusions"/>
+                    <TextBlock x:Name="DataLocation" Style="{StaticResource Hint}"/>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
+
+          </DockPanel>
+        </Grid>
+        <Border Grid.Row="2" BorderBrush="#263549" BorderThickness="0,1,0,0" Margin="0,14,0,0" Padding="0,9,0,0">
+          <DockPanel>
+            <TextBlock x:Name="FooterMode" DockPanel.Dock="Right" Foreground="#8EC5FF" FontSize="11" Margin="12,0,0,0"/>
+            <TextBlock x:Name="StatusText" Foreground="#AAB8CA" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+          </DockPanel>
+        </Border>
+      </Grid>
+    </Grid>
+  </Grid>
+</Window>

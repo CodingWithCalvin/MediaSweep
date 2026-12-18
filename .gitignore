@@ -11,7 +11,7 @@
 .env
 .env.*
 
-# Default scan output (reports contain paths and thumbnails of your own photos)
+# Default scan output (reports contain original paths and media metadata)
 mediasweep-report/
 
 # Signing keys are never source or release artifacts.

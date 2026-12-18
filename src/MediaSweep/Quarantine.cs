@@ -154,16 +154,17 @@ public static class Quarantine
         return string.IsNullOrEmpty(prefix) ? rest : Path.Combine(prefix, rest);
     }
 
-    private static string UniqueDestination(string dest)
+    internal static string UniqueDestination(string dest, ISet<string>? planned = null)
     {
-        if (!File.Exists(dest)) return dest;
+        bool Available(string path) => !Path.Exists(path) && (planned is null || planned.Add(path));
+        if (Available(dest)) return dest;
         var dir = Path.GetDirectoryName(dest)!;
         var stem = Path.GetFileNameWithoutExtension(dest);
         var ext = Path.GetExtension(dest);
         for (int i = 1; ; i++)
         {
             var candidate = Path.Combine(dir, $"{stem} ({i}){ext}");
-            if (!File.Exists(candidate)) return candidate;
+            if (Available(candidate)) return candidate;
         }
     }
 

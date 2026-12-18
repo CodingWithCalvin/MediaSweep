@@ -1,5 +1,9 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/MediaSweep/MediaSweep.csproj" />
+    <Project Path="src/MediaSweep.Desktop/MediaSweep.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MediaSweep.Desktop.Tests/MediaSweep.Desktop.Tests.csproj" />
   </Folder>
 </Solution>

@@ -1,22 +1,21 @@
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
 namespace MediaSweep;
 
-/// <summary>Writes a self-contained HTML review page plus a thumbs/ folder.</summary>
+/// <summary>Writes an HTML review page referencing the original files and a CSV of scan results.</summary>
 public static class ReportWriter
 {
-    private const int ThumbSize = 320;
-
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
     };
 
-    public static async Task<string> WriteAsync(ScanResults r, ScanOptions o, VideoAnalyzer? video, CancellationToken ct)
+    // The desktop history includes every file (including Live Photo companions) and its
+    // original timestamp. Keep standalone HTML limited to the files that need review.
+    public static ReportDto CreateData(ScanResults r, ScanOptions o, bool includeAll = false)
     {
         var ids = new Dictionary<MediaInfo, int>(ReferenceEqualityComparer.Instance);
         var files = new List<MediaInfo>();
@@ -37,32 +36,31 @@ public static class ReportWriter
         var videos = r.SimilarVideos.Select(g => new GroupDto(Id(g.Keep), g.Items.Select(i => new MemberDto(Id(i.Item), i.Distance, i.ColorDistance)).ToList(), 0)).ToList();
         var junk = r.Junk.Select(Id).ToList();
         var errors = r.Errors.Select(e => new ErrorDto(e.Path, e.Error!)).ToList();
-
-        var thumbsDir = Path.Combine(o.OutDir, "thumbs");
-        Directory.CreateDirectory(thumbsDir);
-        var thumbs = await MakeThumbnailsAsync(files, thumbsDir, video, o.Threads, ct);
+        foreach (var m in r.All)
+            if (includeAll || m.Review is { Flagged: true }) Id(m);
 
         var dtos = files.Select((m, i) => new FileDto(
             Id: i,
             Path: m.Path,
             Name: Path.GetFileName(m.Path),
             Dir: Path.GetDirectoryName(m.Path) ?? "",
-            Url: new Uri(m.Path).AbsoluteUri,
+            Url: includeAll ? null : OriginalFileUrl(m.Path),
             Kind: m.Kind == MediaKind.Image ? "image" : "video",
             Size: m.Size,
             W: m.Width,
             H: m.Height,
             Taken: (m.TakenAt ?? m.Modified.ToLocalTime()).ToString("yyyy-MM-dd HH:mm"),
             Dur: Math.Round(m.DurationSec, 1),
-            Thumb: thumbs[i],
             Sharp: m.Kind == MediaKind.Image ? m.Quality?.Sharpness : null,
             Junk: m.Junk?.Score ?? 0,
             Reasons: m.Junk?.Reasons ?? [],
             Companion: m.Kind == MediaKind.Image ? m.LivePhotoVideo : null,
-            Live: m.LivePhotoImage is not null || m.LivePhotoVideo is not null)).ToList();
+            Live: m.LivePhotoImage is not null || m.LivePhotoVideo is not null,
+            MTimeTicks: includeAll ? m.MTimeTicks : null,
+            Review: m.Review)).ToList();
 
         var all = r.All;
-        var data = new ReportDto(
+        return new ReportDto(
             Generated: DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
             Roots: o.Roots.Select(Path.GetFullPath).ToList(),
             Settings: new SettingsDto(o.Similarity, ScanCommand.NearIdentical, ScanCommand.NearIdenticalColor, o.JunkThreshold),
@@ -79,7 +77,11 @@ public static class ReportWriter
             Videos: videos,
             Junk: junk,
             Errors: errors);
+    }
 
+    public static async Task<string> WriteAsync(ScanResults r, ScanOptions o, CancellationToken ct)
+    {
+        var data = CreateData(r, o);
         var template = LoadTemplate();
         var json = JsonSerializer.Serialize(data, Json); // default encoder escapes <, >, & so it is safe inside <script>
         var html = template.Replace("__MEDIASWEEP_DATA__", json, StringComparison.Ordinal);
@@ -96,7 +98,9 @@ public static class ReportWriter
         static string N(double? d) => d?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "";
 
         var sb = new StringBuilder();
-        sb.AppendLine("path,kind,size,width,height,taken,duration,junk_score,junk_reasons,sharpness,mean_luma,contrast,p01,p05,p95,p99,structure,texture_cv,motion_ratio,detail,damaged,full_hash,error");
+        bool hasReviews = all.Any(m => m.Review is not null);
+        sb.Append("path,kind,size,width,height,taken,duration,junk_score,junk_reasons,sharpness,mean_luma,contrast,p01,p05,p95,p99,structure,texture_cv,motion_ratio,detail,damaged,full_hash,error");
+        sb.AppendLine(hasReviews ? ",local_model,model_flagged,model_reason" : "");
         foreach (var m in all.OrderBy(m => m.Path, StringComparer.OrdinalIgnoreCase))
         {
             // Videos: report the median frame so the columns stay comparable.
@@ -107,61 +111,27 @@ public static class ReportWriter
                 N(m.Junk?.Score), Q(string.Join("; ", m.Junk?.Reasons ?? [])),
                 N(q?.Sharpness), N(q?.MeanLuma), N(q?.Contrast), q?.P01, q?.P05, q?.P95, q?.P99, N(q?.Structure), N(q?.TextureCv), N(q?.MotionRatio), N(q?.Detail), m.Damaged ? "yes" : "",
                 m.FullHash ?? "", Q(m.Error));
+            if (hasReviews)
+            {
+                // Model text is untrusted. Keep it literal in spreadsheet programs.
+                var reason = m.Review is { } review ? "Review: " + review.Reason : null;
+                sb.Append(',').AppendJoin(',', Q(m.Review?.Model), m.Review?.Flagged.ToString() ?? "", Q(reason));
+            }
             sb.AppendLine();
         }
 
         await File.WriteAllTextAsync(path, sb.ToString(), Encoding.UTF8, ct);
     }
 
-    private static async Task<string?[]> MakeThumbnailsAsync(List<MediaInfo> files, string dir, VideoAnalyzer? video, int threads, CancellationToken ct)
+    // Encode each filename component as literal text, including names such as "Photo %41 #1.jpg".
+    private static string OriginalFileUrl(string path)
     {
-        var result = new string?[files.Count];
-        var todo = new List<int>();
-        for (int i = 0; i < files.Count; i++)
-        {
-            var name = ThumbName(files[i]);
-            result[i] = "thumbs/" + name;
-            if (!File.Exists(Path.Combine(dir, name))) todo.Add(i);
-        }
-
-        if (todo.Count == 0) return result;
-
-        using var bar = new ProgressBar("thumbnails", todo.Count);
-        await Parallel.ForEachAsync(todo, new ParallelOptions { MaxDegreeOfParallelism = threads, CancellationToken = ct }, async (i, token) =>
-        {
-            var m = files[i];
-            var target = Path.Combine(dir, ThumbName(m));
-            try
-            {
-                if (m.Kind == MediaKind.Image)
-                {
-                    ImageAnalyzer.WriteThumbnail(m.Path, target, ThumbSize);
-                }
-                else if (video is not null)
-                {
-                    await video.WriteThumbnailAsync(m.Path, m.DurationSec, target, ThumbSize, token);
-                }
-                else
-                {
-                    result[i] = null;
-                }
-            }
-            catch (Exception e) when (e is not OperationCanceledException)
-            {
-                result[i] = null;
-            }
-
-            if (result[i] is not null && !File.Exists(target)) result[i] = null;
-            bar.Tick();
-        });
-
-        return result;
-    }
-
-    private static string ThumbName(MediaInfo m)
-    {
-        var key = Encoding.UTF8.GetBytes($"{m.Path}|{m.Size}|{m.MTimeTicks}");
-        return Convert.ToHexString(SHA1.HashData(key))[..20].ToLowerInvariant() + ".jpg";
+        var full = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(full)!;
+        var prefix = new Uri(root, UriKind.Absolute).AbsoluteUri;
+        if (!prefix.EndsWith('/')) prefix += "/";
+        var segments = full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        return prefix + string.Join("/", segments.Select(Uri.EscapeDataString));
     }
 
     private static string LoadTemplate()
@@ -172,7 +142,7 @@ public static class ReportWriter
         return reader.ReadToEnd();
     }
 
-    private sealed record ReportDto(
+    public sealed record ReportDto(
         string Generated,
         List<string> Roots,
         SettingsDto Settings,
@@ -184,32 +154,33 @@ public static class ReportWriter
         List<int> Junk,
         List<ErrorDto> Errors);
 
-    private sealed record SettingsDto(int Similarity, int NearIdentical, double NearIdenticalColor, int JunkThreshold);
+    public sealed record SettingsDto(int Similarity, int NearIdentical, double NearIdenticalColor, int JunkThreshold);
 
-    private sealed record StatsDto(int Photos, int Videos, long Bytes, long Wasted, int SkippedCloudOnly, bool VideosAnalyzed);
+    public sealed record StatsDto(int Photos, int Videos, long Bytes, long Wasted, int SkippedCloudOnly, bool VideosAnalyzed);
 
-    private sealed record FileDto(
+    public sealed record FileDto(
         int Id,
         string Path,
         string Name,
         string Dir,
-        string Url,
+        string? Url,
         string Kind,
         long Size,
         int W,
         int H,
         string Taken,
         double Dur,
-        string? Thumb,
         double? Sharp,
         double Junk,
         IReadOnlyList<string> Reasons,
         string? Companion,
-        bool Live);
+        bool Live,
+        long? MTimeTicks,
+        PhotoReview? Review);
 
-    private sealed record GroupDto(int Keep, List<MemberDto> Items, long Wasted);
+    public sealed record GroupDto(int Keep, List<MemberDto> Items, long Wasted);
 
-    private sealed record MemberDto(int Id, int? Dist, double? Color);
+    public sealed record MemberDto(int Id, int? Dist, double? Color);
 
-    private sealed record ErrorDto(string Path, string Error);
+    public sealed record ErrorDto(string Path, string Error);
 }

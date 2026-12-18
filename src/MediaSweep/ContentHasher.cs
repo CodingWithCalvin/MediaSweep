@@ -30,10 +30,10 @@ public static class ContentHasher
         return Convert.ToHexString(h.GetHashAndReset());
     }
 
-    public static string FullHash(string path)
+    public static async Task<string> FullHashAsync(string path, CancellationToken ct)
     {
         using var fs = Open(path);
-        return Convert.ToHexString(SHA256.HashData(fs));
+        return Convert.ToHexString(await SHA256.HashDataAsync(fs, ct));
     }
 
     /// <summary>Files up to two chunks are read completely by <see cref="QuickHash"/>, so it already identifies them.</summary>

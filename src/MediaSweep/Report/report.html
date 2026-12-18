@@ -44,10 +44,11 @@
   .tile { border: 2px solid var(--line); border-radius: 10px; padding: 6px; background: var(--card); min-width: 0; }
   .tile.keep { border-color: var(--keep); }
   .tile.picked { border-color: var(--drop); }
-  .tile.picked .thumb img { opacity: .55; }
+  .tile.picked .thumb :is(img, video) { opacity: .55; }
   .thumb { position: relative; height: 150px; background: var(--thumb); border-radius: 6px; display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: zoom-in; }
-  .thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
-  .nothumb { color: var(--muted); font-size: 12px; }
+  .thumb :is(img, video) { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .unavailable { padding: 12px; text-align: center; }
+  .thumb .unavailable { color: var(--muted); font-size: 12px; }
   .badge { position: absolute; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; background: rgba(0,0,0,.7); color: #fff; }
   .badge.tl { left: 6px; top: 6px; }
   .badge.tr { right: 6px; top: 6px; }
@@ -83,6 +84,8 @@
 <header>
   <h1>MediaSweep</h1>
   <div class="sub" id="sub"></div>
+  <p class="warn" id="accessWarning" hidden>Open report.html directly from disk in a local browser to load the original files.</p>
+  <noscript>Enable JavaScript in a local browser to review the original files.</noscript>
   <div class="stats" id="stats"></div>
 </header>
 <nav id="tabs"></nav>
@@ -143,8 +146,11 @@ const plural = (n, w) => n.toLocaleString() + ' ' + w + (n === 1 ? '' : 's');
 
 // ---------- selection (stored as paths so it survives reloads) ----------
 let sel;
-try { sel = new Set(JSON.parse(localStorage.getItem(STORE))); } catch { sel = null; }
-if (!sel || !localStorage.getItem(STORE)) sel = new Set(defaultSelection());
+try {
+  const saved = JSON.parse(localStorage.getItem(STORE));
+  if (Array.isArray(saved)) sel = new Set(saved);
+} catch { /* Some local viewers disable storage. */ }
+sel ??= new Set(defaultSelection());
 function defaultSelection() {
   const s = [];
   for (const g of D.exact) for (const it of g.items) if (it.id !== g.keep) s.push(F[it.id].path);
@@ -165,6 +171,7 @@ function changed() { persist(); updateBar(); refreshGroupWarnings(); }
 // ---------- header ----------
 const junkAt = t => D.junk.filter(id => F[id].junk * 100 >= t).length;
 document.getElementById('sub').textContent = 'Scanned ' + D.roots.join(', ') + ' · ' + D.generated;
+document.getElementById('accessWarning').hidden = location.protocol === 'file:';
 const statsEl = document.getElementById('stats');
 const stat = (v, l) => statsEl.append(el('div', { class: 'stat' }, el('b', { text: v }), el('span', { text: l })));
 stat(D.stats.photos.toLocaleString(), 'photos');
@@ -175,11 +182,13 @@ stat(junkAt(D.settings.junkThreshold).toLocaleString(), 'likely junk (score ≥ 
 if (D.stats.skippedCloudOnly) stat(D.stats.skippedCloudOnly.toLocaleString(), 'cloud-only files skipped');
 
 // ---------- tabs ----------
+const modelFlags = F.filter(f => f.review?.flagged);
 const TABS = [
   { key: 'exact', label: 'Exact duplicates', n: () => D.exact.length, render: renderExact },
   { key: 'similar', label: 'Similar photos', n: () => D.similar.length, render: v => renderSimilar(v, D.similar, 'similar') },
   ...(D.stats.videosAnalyzed ? [{ key: 'videos', label: 'Similar videos', n: () => D.videos.length, render: v => renderSimilar(v, D.videos, 'videos') }] : []),
   { key: 'junk', label: 'Likely junk', n: () => junkAt(D.settings.junkThreshold), render: renderJunk },
+  ...(modelFlags.length ? [{ key: 'model', label: 'Local model', n: () => modelFlags.length, render: renderModel }] : []),
   ...(D.errors.length ? [{ key: 'errors', label: 'Unreadable', n: () => D.errors.length, render: renderErrors }] : []),
 ];
 const state = { tab: TABS.find(t => t.n() > 0)?.key || 'exact', shown: {}, minJunk: D.settings.junkThreshold, junkKind: 'all' };
@@ -192,6 +201,7 @@ function renderTabs() {
 const view = document.getElementById('view');
 let renderedGroups = [];
 function render() {
+  videoObserver?.disconnect();
   renderTabs();
   renderedGroups = [];
   view.replaceChildren();
@@ -207,12 +217,52 @@ function moreButton(v, key, total, page) {
 function bulk(paths, on) { for (const p of paths) on ? sel.add(p) : sel.delete(p); changed(); render(); }
 
 // ---------- tiles ----------
+// Defer video reads until a tile approaches the viewport, especially on network drives.
+const videoObserver = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting || !target.isConnected) continue;
+    videoObserver.unobserve(target);
+    target.src = target.dataset.src;
+  }
+}, { rootMargin: '300px' });
+
+function originalMedia(f, large = false) {
+  const video = f.kind === 'video';
+  const media = el(video ? 'video' : 'img', {
+    class: large ? 'media' : null,
+    onerror: () => media.replaceWith(el('span', { class: 'unavailable',
+      text: large ? 'The original file is unavailable or the browser cannot display this format.' : 'Preview unavailable · Click for file details' })),
+  });
+  if (video && large) {
+    media.controls = true;
+    media.autoplay = true;
+  } else if (video) {
+    media.muted = true;
+    media.playsInline = true;
+    media.preload = 'metadata';
+    media.addEventListener('loadedmetadata', () => {
+      if (Number.isFinite(media.duration) && media.duration > 0) media.currentTime = media.duration * 0.25;
+    }, { once: true });
+    if (videoObserver) {
+      media.dataset.src = f.url;
+      videoObserver.observe(media);
+      return media;
+    }
+  } else {
+    media.alt = f.name;
+    media.loading = large ? 'eager' : 'lazy';
+    media.decoding = 'async';
+  }
+  media.src = f.url;
+  return media;
+}
+
 function tile(id, o = {}) {
   const f = F[id];
   const picked = sel.has(f.path);
   return el('div', { class: 'tile' + (picked ? ' picked' : '') + (o.keep ? ' keep' : ''), dataset: { path: f.path } },
     el('div', { class: 'thumb', title: 'Click to enlarge', onclick: () => openLightbox(id) },
-      f.thumb ? el('img', { src: f.thumb, loading: 'lazy', alt: '' }) : el('div', { class: 'nothumb', text: 'no preview' }),
+      originalMedia(f),
       f.kind === 'video' ? el('span', { class: 'badge tl', text: '▶ ' + fmtDur(f.dur) }) : null,
       o.keep ? el('span', { class: 'badge keepb', text: '★ keep' }) : null,
       o.member?.dist != null && !o.keep ? el('span', { class: 'badge tr', text: distLabel(o.member) }) : (f.live ? el('span', { class: 'badge live', text: 'LIVE' }) : null),
@@ -289,6 +339,17 @@ function renderJunk(v) {
   moreButton(v, 'junk', items.length, 200);
 }
 
+function renderModel(v) {
+  v.append(el('p', { class: 'intro', text: 'These photos were flagged by a local vision model. Check each suggestion before moving files.' }));
+  const n = shown('model', 100);
+  v.append(el('div', { class: 'tiles' }, modelFlags.slice(0, n).map(f => {
+    const card = tile(f.id);
+    card.append(el('div', { class: 'reasons', text: f.review.model + ' · ' + f.review.reason }));
+    return card;
+  })));
+  moreButton(v, 'model', modelFlags.length, 100);
+}
+
 function renderErrors(v) {
   v.append(el('p', { class: 'intro', text: 'These files could not be read. They may be corrupt, truncated, or in a format ImageMagick/ffmpeg cannot decode. They are not selectable here.' }));
   v.append(el('table', {}, el('tr', {}, el('th', { text: 'File' }), el('th', { text: 'Problem' })),
@@ -335,19 +396,15 @@ document.getElementById('copyPaths').onclick = () => navigator.clipboard.writeTe
 
 // ---------- lightbox ----------
 const lb = document.getElementById('lightbox');
-const WEB_IMG = /\.(jpe?g|png|gif|webp|avif|bmp)$/i, WEB_VID = /\.(mp4|m4v|webm|mov)$/i;
 function openLightbox(id) {
   const f = F[id];
-  let media;
-  if (f.kind === 'video' && WEB_VID.test(f.path)) media = el('video', { class: 'media', src: f.url, controls: true, autoplay: true, poster: f.thumb });
-  else media = el('img', { class: 'media', src: WEB_IMG.test(f.path) ? f.url : f.thumb, alt: '' });
-  if (media.tagName === 'IMG' && f.thumb) media.onerror = () => { media.onerror = null; media.src = f.thumb; };
+  const media = originalMedia(f, true);
   const cb = el('input', { type: 'checkbox', checked: sel.has(f.path), onchange: e => { setPicked(f.path, e.target.checked); changed(); } });
   lb.replaceChildren(media, el('div', { class: 'cap' },
     el('div', { text: f.path }),
     el('div', { text: [f.w && f.w + '×' + f.h, fmtBytes(f.size), f.taken, f.kind === 'video' && fmtDur(f.dur), f.reasons?.length && 'junk ' + Math.round(f.junk * 100) + ': ' + f.reasons.join(', ')].filter(Boolean).join(' · ') }),
     el('label', { class: 'pick', style: 'justify-content:center' }, cb, 'remove'),
-    el('a', { href: f.url, target: '_blank', text: 'Open original' }), ' · Esc to close'));
+    el('a', { href: f.url, target: '_blank', rel: 'noopener', text: 'Open original' }), ' · Esc to close'));
   lb.hidden = false;
 }
 lb.addEventListener('click', e => { if (e.target === lb) closeLightbox(); });

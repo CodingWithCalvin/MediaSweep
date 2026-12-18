@@ -36,7 +36,7 @@ public static partial class Grouper
             .OrderByDescending(g => g.Wasted)
             .ToList();
 
-    public static List<SimilarGroup> SimilarImages(IReadOnlyList<MediaInfo> candidates, int threshold)
+    public static List<SimilarGroup> SimilarImages(IReadOnlyList<MediaInfo> candidates, int threshold, CancellationToken ct = default)
     {
         return Cluster(candidates, (a, b) =>
         {
@@ -45,10 +45,10 @@ public static partial class Grouper
             if (!AspectClose(a, b)) return null;
             if (ImageMetrics.ColorDistance(a.ColorSig, b.ColorSig) > MaxColorDistance) return null;
             return d;
-        });
+        }, ct);
     }
 
-    public static List<SimilarGroup> SimilarVideos(IReadOnlyList<MediaInfo> candidates, int threshold)
+    public static List<SimilarGroup> SimilarVideos(IReadOnlyList<MediaInfo> candidates, int threshold, CancellationToken ct = default)
     {
         return Cluster(candidates, (a, b) =>
         {
@@ -61,7 +61,7 @@ public static partial class Grouper
             for (int i = 0; i < a.FrameHashes.Length; i++) total += ImageMetrics.Hamming(a.FrameHashes[i], b.FrameHashes[i]);
             int avg = (int)Math.Round(total / a.FrameHashes.Length);
             return avg <= threshold ? avg : null;
-        });
+        }, ct);
     }
 
     /// <summary>Higher is better: resolution first, then focus, then file size. Used to pick the copy to keep.</summary>
@@ -83,7 +83,7 @@ public static partial class Grouper
 
     public static bool LooksLikeCopy(string path) => CopyName().IsMatch(Path.GetFileNameWithoutExtension(path));
 
-    private static List<SimilarGroup> Cluster(IReadOnlyList<MediaInfo> items, Func<MediaInfo, MediaInfo, int?> match)
+    private static List<SimilarGroup> Cluster(IReadOnlyList<MediaInfo> items, Func<MediaInfo, MediaInfo, int?> match, CancellationToken ct)
     {
         int n = items.Count;
         var parent = Enumerable.Range(0, n).ToArray();
@@ -100,7 +100,7 @@ public static partial class Grouper
             return x;
         }
 
-        Parallel.For(0, n, i =>
+        Parallel.For(0, n, new ParallelOptions { CancellationToken = ct }, i =>
         {
             List<int>? hits = null;
             var a = items[i];
@@ -123,6 +123,7 @@ public static partial class Grouper
         var groups = new List<SimilarGroup>();
         foreach (var comp in Enumerable.Range(0, n).GroupBy(Find).Where(g => g.Count() > 1))
         {
+            ct.ThrowIfCancellationRequested();
             var members = comp.Select(i => items[i]).ToList();
             var keep = members.MaxBy(KeepScore)!;
             var withDist = members

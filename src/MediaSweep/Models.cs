@@ -41,6 +41,7 @@ public sealed class MediaInfo
     [System.Text.Json.Serialization.JsonIgnore] public string? LivePhotoImage { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public string? LivePhotoVideo { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public JunkResult? Junk { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public PhotoReview? Review { get; set; }
 
     [System.Text.Json.Serialization.JsonIgnore] public DateTime Modified => new(MTimeTicks, DateTimeKind.Utc);
     [System.Text.Json.Serialization.JsonIgnore] public long Pixels => (long)Width * Height;
@@ -69,3 +70,6 @@ public sealed class FrameQuality
 }
 
 public sealed record JunkResult(double Score, IReadOnlyList<string> Reasons);
+
+/// <summary>Optional second opinion. Never changes the heuristic score or selects a file.</summary>
+public sealed record PhotoReview(string Model, bool Flagged, string Reason);

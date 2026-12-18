@@ -2,29 +2,57 @@ using System.Diagnostics;
 
 namespace MediaSweep;
 
-/// <summary>Single-line console progress with rate and ETA.</summary>
+/// <summary>Tracks a parallel stage for the app or renders it in the console with rate and ETA.</summary>
 public sealed class ProgressBar : IDisposable
 {
     private readonly string _label;
     private readonly int _total;
     private readonly Stopwatch _sw = Stopwatch.StartNew();
-    private readonly Timer _timer;
-    private readonly bool _interactive = !Console.IsOutputRedirected;
+    private readonly Timer? _timer;
+    private readonly bool _interactive;
+    private readonly Action<ScanProgress>? _progress;
     private readonly Lock _gate = new();
     private int _done;
+    private bool _finished;
     private long _lastPrintMs = -1;
 
-    public ProgressBar(string label, int total)
+    public ProgressBar(string label, int total, Action<ScanProgress>? progress = null)
     {
-        _label = label;
+        _label = progress is null ? label.ToLowerInvariant() : label;
         _total = total;
+        _progress = progress;
+        if (progress is not null)
+        {
+            progress(new(label, 0, total));
+            return;
+        }
+
+        _interactive = !Console.IsOutputRedirected;
         _timer = new Timer(_ => Render(false), null, 0, 250);
     }
 
-    public void Tick() => Interlocked.Increment(ref _done);
+    public void Tick()
+    {
+        if (_progress is null)
+        {
+            Interlocked.Increment(ref _done);
+            return;
+        }
+
+        // Publish in order even when several workers finish at once.
+        lock (_gate)
+        {
+            _done++;
+            var ms = _sw.ElapsedMilliseconds;
+            if (_done < _total && ms - _lastPrintMs < 100) return;
+            _lastPrintMs = ms;
+            _progress(new(_label, _done, _total));
+        }
+    }
 
     public void Dispose()
     {
+        if (_timer is null) return;
         _timer.Dispose();
         Render(true);
         if (_interactive) Console.WriteLine();
@@ -34,6 +62,8 @@ public sealed class ProgressBar : IDisposable
     {
         lock (_gate)
         {
+            if (_finished) return;
+            _finished = final;
             long ms = _sw.ElapsedMilliseconds;
             if (!_interactive && !final && ms - _lastPrintMs < 10_000) return;
             _lastPrintMs = ms;

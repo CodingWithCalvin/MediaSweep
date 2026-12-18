@@ -70,22 +70,7 @@ public sealed class VideoAnalyzer
         m.Error = null;
     }
 
-    public async Task WriteThumbnailAsync(string source, double duration, string target, int size, CancellationToken ct)
-    {
-        var t = duration > 2 ? duration * 0.25 : duration / 2;
-        await RunAsync(_ffmpeg,
-        [
-            "-v", "error", "-nostdin", "-y",
-            "-ss", t.ToString("0.###", CultureInfo.InvariantCulture),
-            "-i", source,
-            "-frames:v", "1", "-an", "-sn",
-            "-vf", $"scale={size}:{size}:force_original_aspect_ratio=decrease",
-            "-q:v", "5",
-            target,
-        ], ct);
-    }
-
-    private async Task<(byte[] Rgb, int W, int H)?> ExtractFrameAsync(string path, double t, int size, CancellationToken ct)
+    public async Task<(byte[] Rgb, int W, int H)?> ExtractFrameAsync(string path, double t, int size, CancellationToken ct)
     {
         byte[] ppm;
         try

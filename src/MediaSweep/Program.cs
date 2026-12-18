@@ -9,7 +9,7 @@ var foldersArg = new Argument<string[]>("folders")
 };
 var outOpt = new Option<string>("--out", "-o")
 {
-    Description = "Where to write report.html, thumbnails and the analysis cache.",
+    Description = "Where to write report.html, analysis.csv and the analysis cache. Previews use the original files.",
     DefaultValueFactory = _ => "mediasweep-report",
 };
 var cacheOpt = new Option<string?>("--cache")
