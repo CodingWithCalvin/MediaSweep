@@ -123,7 +123,35 @@ internal static class WindowTests
                 throw new Exception("Repeat scan with an unavailable model did not preserve history and results.");
             Click(window.NewButton);
             if (window.UseVision.IsChecked != false) throw new Exception("AI must be opt-in.");
+            await CheckMaximizeAsync(window);
             window.Close();
         }
+    }
+
+    private static async Task CheckMaximizeAsync(MainWindow window)
+    {
+        // Exercise the real window on the primary monitor, where SystemParameters reports the work area.
+        window.Opacity = 0;
+        var work = SystemParameters.WorkArea;
+        window.Left = work.Left;
+        window.Top = work.Top;
+        window.Width = Math.Min(window.Width, work.Width);
+        window.Height = Math.Min(window.Height, work.Height);
+        await window.Dispatcher.InvokeAsync(window.UpdateLayout, DispatcherPriority.ApplicationIdle);
+        var normal = window.RenderSize;
+        window.WindowState = WindowState.Maximized;
+        await window.Dispatcher.InvokeAsync(window.UpdateLayout, DispatcherPriority.ApplicationIdle);
+        var shell = window.Shell;
+        var bounds = new Rect(shell.PointToScreen(new Point()),
+            shell.PointToScreen(new Point(shell.ActualWidth, shell.ActualHeight)));
+        work.Transform(PresentationSource.FromVisual(window)!.CompositionTarget.TransformToDevice);
+        // Allow a pixel of rounding at fractional display scales.
+        if (Math.Abs(bounds.Left - work.Left) > 1 || Math.Abs(bounds.Top - work.Top) > 1 ||
+            Math.Abs(bounds.Right - work.Right) > 1 || Math.Abs(bounds.Bottom - work.Bottom) > 1)
+            throw new Exception($"Maximized content {bounds} did not fit the desktop work area {work}.");
+        window.WindowState = WindowState.Normal;
+        await window.Dispatcher.InvokeAsync(window.UpdateLayout, DispatcherPriority.ApplicationIdle);
+        if (window.RenderSize != normal)
+            throw new Exception($"Restore changed the window size from {normal} to {window.RenderSize}.");
     }
 }

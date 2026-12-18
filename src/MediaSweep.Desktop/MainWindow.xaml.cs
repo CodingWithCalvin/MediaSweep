@@ -25,8 +25,6 @@ public partial class MainWindow : Window
         ManagedPanel.BusyChanged += SetBusy;
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
-        StateChanged += (_, _) => Shell.Margin = WindowState == WindowState.Maximized ?
-            SystemParameters.WindowResizeBorderThickness : new Thickness(0);
         Version.Text = "MEDIASWEEP   /   " + typeof(App).Assembly.GetName().Version?.ToString(3);
         if (File.Exists(store.SettingsFile))
         {
