@@ -1,16 +1,38 @@
+using System.ComponentModel;
 using System.IO;
 using static MediaSweep.ReportWriter;
 
 namespace MediaSweep.Desktop;
 
-internal enum Category { Exact, Photos, Videos, Junk, Model, NotJunk, Processed, Errors, All, Rotation }
+internal enum Category { Issues, Exact, Photos, Videos, Junk, Model, NotJunk, Processed, Errors, All, Rotation }
 internal enum ReviewState { Pending, NotJunk, Processed }
 internal readonly record struct FileDecision(ReviewState State, string? EditedPath = null, PhotoVersion? Replacement = null);
 
-internal sealed record ResultRow(FileDto File, string CurrentPath, string Verdict, string Detail, bool Suggested,
-    bool Selected, bool CanSelect, bool CanEdit, FileDecision Decision)
+internal sealed class ResultRow(FileDto file, string currentPath, string verdict, string detail, bool suggested,
+    bool selected, bool canSelect, bool canEdit, FileDecision decision) : INotifyPropertyChanged
 {
-    public bool Selected { get; set; } = Selected;
+    public FileDto File { get; } = file;
+    public string CurrentPath { get; } = currentPath;
+    public string Verdict { get; } = verdict;
+    public string Detail { get; } = detail;
+    public bool Suggested { get; } = suggested;
+    public bool CanSelect { get; } = canSelect;
+    public bool CanEdit { get; } = canEdit;
+    public FileDecision Decision { get; } = decision;
+    public bool IsKeeper { get; init; }
+    public bool NeedsRotation { get; init; }
+    public string? GroupLabel { get; init; }
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public bool Selected
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            PropertyChanged?.Invoke(this, new(nameof(Selected)));
+        }
+    } = selected;
     public bool NotJunk => Decision.State == ReviewState.NotJunk;
     public bool Processed => Decision.State == ReviewState.Processed;
     public bool CanCorrect => !Processed && (NotJunk || File.Junk >= 0.35 || File.Review?.Flagged == true);
@@ -35,7 +57,7 @@ internal sealed class Review
     private readonly Dictionary<string, FileDto> _byPath;
     private readonly HashSet<int> _unsupportedFlags;
     private readonly HashSet<int> _staleMoves = [];
-    private readonly List<FileDto> _rotations;
+    private readonly HashSet<int> _rotations;
     private readonly Dictionary<string, string> _moved;
     private readonly Dictionary<string, string> _errors;
 
@@ -52,7 +74,7 @@ internal sealed class Review
         {
             if (file.Review is not { Flagged: true } review) continue;
             if (review.Model == RotationDetector.Name || VisionFinding.HasEvidence(review.Reason, "orientation"))
-                _rotations.Add(file);
+                _rotations.Add(file.Id);
             else if (!VisionFinding.HasEvidence(review.Reason))
                 _unsupportedFlags.Add(file.Id);
         }
@@ -113,21 +135,9 @@ internal sealed class Review
         f.Review is { Flagged: true } review && review.Model != RotationDetector.Name &&
         !_unsupportedFlags.Contains(f.Id) && !Resolved(f.Id));
 
-    public IEnumerable<FileDto> Rotations => _rotations.Where(f => !Resolved(f.Id) && !_moved.ContainsKey(f.Path));
+    public IEnumerable<FileDto> Rotations => _rotations.Select(id => Data.Files[id]).Where(Pending);
 
-    // History categories and All files are opt-in. Never open them as a substitute for pending work.
-    public Category DefaultCategory(bool checkRotation, int minScore)
-    {
-        bool OpenGroup(GroupDto group) => group.Items.Any(m => m.Id != group.Keep && CanSelect(Data.Files[m.Id]));
-        if (Rotations.Any()) return Category.Rotation;
-        if (Data.Exact.Any(OpenGroup)) return Category.Exact;
-        if (Data.Similar.Any(OpenGroup)) return Category.Photos;
-        if (Data.Videos.Any(OpenGroup)) return Category.Videos;
-        if (JunkFiles(minScore).Any()) return Category.Junk;
-        if (ModelFlags.Any()) return Category.Model;
-        if (Data.Errors.Count > 0) return Category.Errors;
-        return checkRotation ? Category.Rotation : Category.Junk;
-    }
+    private bool Pending(FileDto file) => !Resolved(file.Id) && !_moved.ContainsKey(file.Path);
 
     public IEnumerable<int> WithState(ReviewState state) =>
         Decisions.Where(pair => pair.Value.State == state).Select(pair => pair.Key);
@@ -137,6 +147,7 @@ internal sealed class Review
 
     public void SetDecision(int id, FileDecision decision)
     {
+        _issues = null;
         bool replaced = decision.Replacement.HasValue && decision.Replacement != Decisions.GetValueOrDefault(id).Replacement;
         if (decision == default) Decisions.Remove(id);
         else Decisions[id] = decision;
@@ -148,11 +159,81 @@ internal sealed class Review
         !Protected(Data.Files[member.Id]) && member.Id != group.Keep && (member.Dist is null ||
             member.Dist <= Data.Settings.NearIdentical && (member.Color ?? 0) <= Data.Settings.NearIdenticalColor);
 
+    private IEnumerable<(GroupDto Group, string Label)> Comparisons(Category category)
+    {
+        var (groups, label) = category switch
+        {
+            Category.Exact => (Data.Exact, "Exact"),
+            Category.Photos => (Data.Similar, "Similar"),
+            Category.Videos => (Data.Videos, "Similar video"),
+            _ => throw new ArgumentOutOfRangeException(nameof(category))
+        };
+        for (int i = 0; i < groups.Count; i++) yield return (groups[i], $"{label} #{i + 1}");
+    }
+
+    private static string Role(bool keeper, MemberDto member, bool suggested) =>
+        keeper ? "Keep" : member.Dist is null ? "Copy" : suggested ? "Near copy" : "Similar";
+
+    private sealed class Issue(FileDto file)
+    {
+        public FileDto File { get; } = file;
+        public int CompareWith = file.Id;
+        public bool Keeper, Suggested;
+        public string Verdict { get; private set; } = "";
+        public void Add(string label) => Verdict = Verdict.Length == 0 ? label : $"{Verdict} · {label}";
+    }
+
+    // Counts and search share the same pending findings. Selection is read separately on each projection.
+    private sealed record IssueIndex(int MinScore, int Count, IGrouping<int, Issue>[] Sets);
+    private IssueIndex? _issues;
+    public int IssueCount(int minScore) => Issues(minScore).Count;
+
+    private IssueIndex Issues(int minScore)
+    {
+        if (_issues?.MinScore == minScore) return _issues;
+        var findings = new Dictionary<int, Issue>();
+        Issue For(FileDto file)
+        {
+            if (!findings.TryGetValue(file.Id, out var issue)) findings.Add(file.Id, issue = new Issue(file));
+            return issue;
+        }
+
+        foreach (var (group, label) in Comparisons(Category.Exact)
+                     .Concat(Comparisons(Category.Photos)).Concat(Comparisons(Category.Videos)))
+        {
+            // Once the extras are resolved the keeper has no comparison left to make.
+            if (!group.Items.Any(m => m.Id != group.Keep && CanSelect(Data.Files[m.Id]))) continue;
+            foreach (var member in group.Items)
+            {
+                var file = Data.Files[member.Id];
+                if (!Pending(file) || _staleMoves.Contains(file.Id)) continue;
+                var issue = For(file);
+                bool keeper = member.Id == group.Keep, suggested = Suggested(group, member) && CanSelect(file);
+                issue.CompareWith = group.Keep;
+                issue.Keeper |= keeper;
+                issue.Suggested |= suggested;
+                issue.Add($"{label} · {Role(keeper, member, suggested)}");
+            }
+        }
+        foreach (var file in Rotations) For(file).Add("Needs rotation");
+        foreach (var file in JunkFiles(minScore))
+            if (Pending(file)) For(file).Add($"Junk {file.Junk * 100:0}");
+        foreach (var file in ModelFlags)
+            if (Pending(file) && !_rotations.Contains(file.Id)) For(file).Add("AI flag");
+        foreach (var error in Data.Errors)
+            if (_byPath.TryGetValue(error.Path, out var file) && Pending(file)) For(file).Add("Unreadable");
+
+        // Only exact keepers enter visual matching. Follow that second comparison so a search
+        // for any member keeps both related sets together, with each file shown just once.
+        var sets = findings.Values.GroupBy(i => findings.GetValueOrDefault(i.CompareWith)?.CompareWith ?? i.CompareWith);
+        return _issues = new(minScore, findings.Count, sets.ToArray());
+    }
+
     public List<ResultRow> Rows(Category category, string search, int minScore)
     {
         bool Matches(FileDto f) => f.Path.Contains(search, StringComparison.OrdinalIgnoreCase);
 
-        ResultRow Row(FileDto f, string verdict, bool suggested = false)
+        ResultRow Row(FileDto f, string verdict, bool suggested = false, bool keeper = false, string? groupLabel = null)
         {
             var moved = _moved.TryGetValue(f.Path, out var path);
             var decision = Decisions.GetValueOrDefault(f.Id);
@@ -165,7 +246,7 @@ internal sealed class Review
             if (_errors.TryGetValue(f.Path, out var error)) detail.Add(error);
             if (_staleMoves.Contains(f.Id))
             {
-                verdict = decision.Replacement.HasValue ? "Edited" : "Rescan";
+                if (category != Category.Issues) verdict = decision.Replacement.HasValue ? "Edited" : "Rescan";
                 detail.Add(decision.Replacement.HasValue
                     ? "Saved over the original. Scan again to update matches and move suggestions."
                     : "A related photo was edited. Scan again before moving this file.");
@@ -186,26 +267,30 @@ internal sealed class Review
             }
             return new(f, path ?? f.Path, moved ? "Quarantined" : verdict, string.Join("\n\n", detail),
                 suggested, Selection.Contains(f.Id), CanSelect(f),
-                f.Kind == "image" && !moved && !_errors.ContainsKey(f.Path), decision);
+                f.Kind == "image" && !moved && !_errors.ContainsKey(f.Path), decision)
+            {
+                IsKeeper = keeper && !suggested,
+                NeedsRotation = _rotations.Contains(f.Id) && Pending(f),
+                GroupLabel = groupLabel
+            };
         }
 
-        List<GroupDto>? groups = category switch
+        if (category == Category.Issues)
         {
-            Category.Exact => Data.Exact, Category.Photos => Data.Similar, Category.Videos => Data.Videos, _ => null
-        };
-        if (groups is not null)
+            return Issues(minScore).Sets.Where(set => search.Length == 0 || set.Any(i => Matches(i.File)))
+                .SelectMany(set => set).Select(i => Row(i.File, i.Verdict, i.Suggested, i.Keeper)).ToList();
+        }
+        if (category is Category.Exact or Category.Photos or Category.Videos)
         {
             // A search hit keeps its siblings visible so the recommended copy stays in context.
             var rows = new List<ResultRow>();
-            for (var i = 0; i < groups.Count; i++)
+            foreach (var (group, label) in Comparisons(category))
             {
-                var group = groups[i];
                 if (!group.Items.Any(m => Matches(Data.Files[m.Id]))) continue;
                 foreach (var m in group.Items)
                 {
-                    var verdict = m.Id == group.Keep ? "Keep" : m.Dist is null ? "Copy" :
-                        Suggested(group, m) ? "Near copy" : "Similar";
-                    rows.Add(Row(Data.Files[m.Id], $"#{i + 1}  ·  {verdict}", Suggested(group, m)));
+                    bool keeper = m.Id == group.Keep, suggested = Suggested(group, m);
+                    rows.Add(Row(Data.Files[m.Id], Role(keeper, m, suggested), suggested, keeper, label));
                 }
             }
             return rows;

@@ -58,6 +58,9 @@ internal static class WorkflowTests
             "Use SQLite for scan state and the incremental hash cache.");
         Check(review.Data.Stats.Photos == 4 && !review.Rows(Category.Errors, "", 50).Single().CanSelect,
             "Count overlapping roots once and prevent selection of unreadable files.");
+        Check(review.IssueCount(50) == 4 && review.Rows(Category.Issues, "broken.jpg", 50).Single() is
+              { CanSelect: false, Suggested: false, Verdict: "Unreadable" },
+            "The combined results include unreadable files without offering to move them.");
         var pair = review.Rows(Category.Exact, "- Copy", 50);
         Check(pair.Count == 2 && review.SelectedFiles().Single().Path == copy, "Suggest only the extra copy.");
         var flag = review.Rows(Category.Model, "", 50).Single();
@@ -98,11 +101,12 @@ internal static class WorkflowTests
         review = store.Open(saved);
         var moved = review.Rows(Category.Model, "", 50).Single();
         Check(batch.Errors.Count == 0 && moved.CurrentPath == plan.Single().To && !moved.CanSelect && !moved.CanEdit &&
+              review.Rows(Category.Issues, portrait, 50).Count == 0 &&
               review.Selection.Count == 0 && !File.Exists(portrait) && File.Exists(copy) &&
               File.ReadAllBytes(moved.CurrentPath).SequenceEqual(bytes),
-            "Open the quarantined preview from move history without moving the unselected copy.");
+            "Keep quarantined photos out of pending issues while retaining their preview in the dedicated view.");
         var undo = store.Undo(saved, review.Moves.Single().Id);
-        var restored = store.Open(saved).Rows(Category.Model, "", 50).Single();
+        var restored = store.Open(saved).Rows(Category.Issues, portrait, 50).Single();
         Check(undo.Errors.Count == 0 && restored.CanSelect && restored.CurrentPath == portrait &&
               !File.Exists(moved.CurrentPath) && File.ReadAllBytes(portrait).SequenceEqual(bytes),
             "Undo must restore the original bytes and preview location.");
@@ -171,8 +175,9 @@ internal static class WorkflowTests
         Check(orientation.Ready && orientation.Warning is null, string.Join(Environment.NewLine, orientation.Activity));
         var reopened = new ScanStore(orientationStore.Root).Open(orientation);
         var rotated = reopened.Rows(Category.Rotation, "", 50).Single();
+        var issue = reopened.Rows(Category.Issues, portrait, 50).Single(r => r.File.Path == portrait);
         Check(ollama.Requests == requests && !reopened.ModelFlags.Any() &&
-              reopened.DefaultCategory(true, 50) == Category.Rotation && rotated.File.Path == portrait &&
+              issue.NeedsRotation && !issue.Suggested && !issue.Verdict.Contains("AI flag") && rotated.File.Path == portrait &&
               rotated.FlagReason?.Contains("90° clockwise") == true && !rotated.Selected,
             "Open rotation suggestions with AI review off, without automatically selecting a photo.");
         orientationStore.SetNotJunk(orientation, reopened, rotated.File.Id, true);

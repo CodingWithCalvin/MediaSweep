@@ -78,7 +78,7 @@ internal static class StorageTests
         var review = store.Open(runs[0]);
         Check(review.Selection.SetEquals([0]) && store.Open(runs[1]).Selection.Count == 0 &&
               store.Open(runs[2]).Selection.SetEquals([1]), "Distinguish saved picks, cleared picks and defaults.");
-        foreach (var category in new[] { Category.Exact, Category.All })
+        foreach (var category in new[] { Category.Issues, Category.Exact, Category.All })
         {
             var row = review.Rows(category, "", 50).Single(r => r.File.Id == captioned.Id);
             Check(row.Selected && row.CanSelect && !row.CanCorrect && row.FlagReason is null &&
@@ -140,6 +140,7 @@ internal static class StorageTests
         Check(restarted.History(out _).First().Status == "Ready for review" && !pending.Selected &&
               pending.CanSelect && !pending.Processed && pending.EditedPath == editedPath,
             "Reopening a scan and a photo preserves the edit and leaves the original unchecked.");
+        CheckIssues(report);
         CheckDismissedRuns(Path.Combine(work, "dismissed"), report with
         {
             Stats = new(1, 0, flagged.Size, 0, 0, false), Files = [flagged with { Id = 0 }],
@@ -239,6 +240,62 @@ internal static class StorageTests
         Check(query.ExecuteScalar() is null, "Deleting history must leave no orphan report, selection or move records.");
     }
 
+    private static void CheckIssues(ReportDto report)
+    {
+        FileDto FileAt(int id, string name) => report.Files[0] with
+        {
+            Id = id, Name = name, Path = Path.Combine(report.Roots[0], name), Review = null
+        };
+        var rotation = FileAt(3, "Sideways.jpg") with
+        {
+            Review = new PhotoReview("legacy", true, "The image is sideways."), Junk = .72
+        };
+        var low = FileAt(4, "Dim.jpg") with { Junk = .42 };
+        var video = FileAt(5, "Movie.mp4") with { Kind = "video" };
+        var other = FileAt(6, "Clip.mp4") with { Kind = "video" };
+        var review = new Review(report with
+        {
+            Files = [.. report.Files, rotation, low, video, other], Junk = [2, 3, 4],
+            Similar = [new(2, [new(2, 0, 0), new(0, 2, 1)], 0)],
+            Videos = [new(5, [new(5, 0, 0), new(6, 6, 15)], 0)]
+        }, [], null, []);
+        var rows = review.Rows(Category.Issues, "", 50);
+        Check(review.IssueCount(50) == 6 && rows.Count == 6 && rows.All(r => r.GroupLabel is null) &&
+              rows.Select(r => r.File.Id).ToHashSet().SetEquals([0, 1, 2, 3, 5, 6]),
+            "Count each pending file once, including comparison keepers and excluding scores below the threshold.");
+        var shared = rows.Single(r => r.File.Id == 0);
+        var keeper = rows.Single(r => r.File.Id == 2);
+        Check(shared.Verdict == "Exact #1 · Keep · Similar #1 · Near copy" && shared.Suggested && !shared.IsKeeper &&
+              keeper.IsKeeper && keeper.Verdict == "Similar #1 · Keep · Junk 92 · AI flag" &&
+              rows.Where(r => r.Suggested).Select(r => r.File.Id).ToHashSet().SetEquals([0, 1]) &&
+              review.Selection.SetEquals([0, 1]),
+            "Combine roles without promoting a score, model flag or loose video match to a move suggestion.");
+        Check(review.Rows(Category.Issues, "- copy", 50).Select(r => r.File.Id).SequenceEqual([0, 1, 2]) &&
+              review.Rows(Category.Exact, "- copy", 50).All(r => r.GroupLabel == "Exact #1") &&
+              review.Rows(Category.Photos, "", 50).All(r => r.GroupLabel == "Similar #1") &&
+              review.Rows(Category.Videos, "Clip", 50).All(r => r.GroupLabel == "Similar video #1"),
+            "A search keeps related sets together. Dedicated views share one header per comparison.");
+        Check(rows.Single(r => r.File.Id == 3) is { NeedsRotation: true, Verdict: "Needs rotation · Junk 72" } &&
+              review.IssueCount(35) == 7 && review.Rows(Category.Issues, "Sideways", 75).Single().Verdict == "Needs rotation",
+            "Show the rotation once, even for a historical AI finding, and update scores when the threshold changes.");
+
+        var tracked = new HashSet<ResultRow> { shared };
+        var changes = new List<string?>();
+        shared.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+        shared.Selected = false;
+        shared.Selected = false;
+        Check(changes.SequenceEqual([nameof(ResultRow.Selected)]) && tracked.Contains(shared),
+            "Notify both selection controls once and keep the row identity stable.");
+
+        review.SetDecision(1, new(ReviewState.NotJunk));
+        Check(review.Rows(Category.Issues, "Summer", 50).Single(r => r.File.Id == 0).Verdict == "Similar #1 · Near copy",
+            "Resolving an exact copy removes only the orphaned exact keeper label.");
+        review.SetDecision(0, new(ReviewState.Processed));
+        Check(review.IssueCount(50) == 4 && review.Rows(Category.Issues, "Winter", 50).Single() is
+              { Verdict: "Junk 92 · AI flag", IsKeeper: false, Suggested: false },
+            "Keep independent findings when the last extra in a group is processed.");
+    }
+
     private static void CheckDismissedRuns(string root, ReportDto report)
     {
         var store = new ScanStore(root);
@@ -257,8 +314,8 @@ internal static class StorageTests
         {
             var opened = restarted.Open(run);
             Check(!opened.ModelFlags.Any() && !opened.JunkFiles(35).Any() &&
-                  opened.DefaultCategory(false, 50) == Category.Junk && opened.DefaultCategory(true, 50) == Category.Rotation,
-                $"{run.Name} scan must open an empty findings category instead of resurfacing a dismissed photo.");
+                  opened.IssueCount(50) == 0 && opened.Rows(Category.Issues, "", 50).Count == 0,
+                $"{run.Name} scan must open an empty Issues view after the last finding is dismissed.");
             foreach (var category in new[] { Category.All, Category.NotJunk })
             {
                 var row = opened.Rows(category, "", 50).Single();
@@ -303,7 +360,7 @@ internal static class StorageTests
                   JsonSerializer.Serialize(opened.Data) == JsonSerializer.Serialize(report),
                 "Show the replacement without its old finding or copy link and keep the saved report intact.");
             Check(opened.Selection.SetEquals([0]) && opened.SelectedFiles().Single().Path == report.Files[0].Path &&
-                  rows.Where(r => r.File.Id is 1 or 2).All(r => !r.CanSelect && !r.Suggested),
+                  rows.Where(r => r.File.Id is 1 or 2).All(r => !r.CanSelect && !r.Suggested) && opened.IssueCount(50) == 0,
                 "Block stale picks for both the edited keeper and its duplicate, preserving unrelated selections.");
         }
 

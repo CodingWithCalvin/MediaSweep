@@ -68,6 +68,20 @@ internal static class WindowTests
                 using var file = File.Create(Path.Combine(output, name + ".png"));
                 encoder.Save(file);
             }
+            void CheckBrowser(int count)
+            {
+                if (window.ResultFiles.Count != count || window.DetailPanel.IsVisible || window.DetailPanel.DataContext is not null)
+                    throw new Exception($"Expected {count} tiles with the photo preview closed. " + window.ActivityLog.Text);
+            }
+            int JunkCount() => ((ResultFilter)window.Filter.Items[(int)Category.Junk]).Count;
+            async Task PreviewAsync(ResultRow row, Button? navigate = null)
+            {
+                if (navigate is null) window.OpenPreview(row);
+                else Click(navigate);
+                for (var i = 0; i < 80 && window.DetailPreview.Source is null; i++) await Task.Delay(100);
+                if (!window.DetailPanel.IsVisible || !ReferenceEquals(window.DetailPanel.DataContext, row) || window.DetailPreview.Source is null)
+                    throw new Exception("The selected photo did not open in the preview.");
+            }
             var albums = Directory.CreateDirectory(Path.Combine(work, "Albums")).FullName;
             window.Sources.Text = library + Path.DirectorySeparatorChar;
             if (window.ScanName.Text != "Pictures") throw new Exception("Use the folder name even with a trailing slash.");
@@ -86,14 +100,22 @@ internal static class WindowTests
             CheckLabel(window.UseVision);
             Click(window.ScanButton);
             for (var i = 0; i < 200 && window.ResultsPage.Visibility != Visibility.Visible; i++) await Task.Delay(100);
-            if (window.GridResults.Items.Count != 2) throw new Exception("Desktop scan failed. " + window.ActivityLog.Text);
-            for (var i = 0; i < 80 && window.DetailPreview.Source is null; i++) await Task.Delay(100);
-            if (window.DetailPreview.Source is null) throw new Exception("Preview did not load.");
+            if (window.Filter.SelectedIndex != (int)Category.Issues) throw new Exception("Scans must open on Issues.");
+            CheckBrowser(2);
             await Capture("results");
+            await PreviewAsync(window.ResultFiles[0]);
+            await Capture("preview");
+            await PreviewAsync(window.ResultFiles[1], window.NextFileButton);
+            await PreviewAsync(window.ResultFiles[0], window.PreviousFileButton);
+            Click(window.BackToResults);
+            CheckBrowser(2);
+            await PreviewAsync(window.ResultFiles[1]);
             window.Filter.SelectedIndex = (int)Category.All;
-            if (window.GridResults.Items.Count != 2) throw new Exception("All files filter failed.");
+            CheckBrowser(2);
+            await PreviewAsync(window.ResultFiles[0]);
             window.Search.Text = "Copy";
-            if (window.GridResults.Items.Count != 1) throw new Exception("Search failed.");
+            CheckBrowser(1);
+            if (window.ResultFiles[0].File.Name != "Summer - Copy.jpg") throw new Exception("Search failed.");
             window.Search.Clear();
             window.Destination.Text = Path.Combine(work, "quarantine");
             Click(window.MovesTab);
@@ -132,30 +154,35 @@ internal static class WindowTests
             Click(window.ScanButton);
             for (var i = 0; i < 100 && window.ResultsPage.Visibility != Visibility.Visible; i++) await Task.Delay(100);
             if (window.History.Items.Count != 2 || !store.History(out _).First().Vision ||
-                window.ResultWarning.Visibility != Visibility.Visible || window.GridResults.Items.Count != 2)
+                window.ResultWarning.Visibility != Visibility.Visible || window.Filter.SelectedIndex != (int)Category.Issues)
                 throw new Exception("Repeat scan with an unavailable model did not preserve history and results.");
+            CheckBrowser(3);
             window.Filter.SelectedIndex = (int)Category.Junk;
             window.Threshold.Value = 96;
             window.Search.Text = "Night.jpg";
             Click(window.PickShown);
+            await PreviewAsync(window.ResultFiles.Single());
             await Capture("junk");
-            if (window.GridResults.SelectedItem is not ResultRow { Selected: true } ||
-                !window.NotJunkButton.IsVisible || !window.JunkStat.Text.StartsWith("1 "))
+            if (window.DetailPanel.DataContext is not ResultRow { Selected: true } ||
+                !window.NotJunkButton.IsVisible || JunkCount() != 1)
                 throw new Exception("A flagged photo should have a Not junk action.");
             Click(window.NotJunkButton);
-            if (window.GridResults.Items.Count != 0 || window.Filter.SelectedIndex != (int)Category.Junk ||
+            CheckBrowser(0);
+            if (window.Filter.SelectedIndex != (int)Category.Junk ||
                 window.Threshold.Value != 96 || window.Search.Text != "Night.jpg" ||
-                !window.JunkStat.Text.StartsWith("0 ") || !window.SelectionCount.Text.StartsWith("1 selected"))
+                JunkCount() != 0 || !window.SelectionCount.Text.StartsWith("1 selected"))
                 throw new Exception("Not junk should remove the flag and its move pick without resetting the filters.");
             window.Filter.SelectedIndex = (int)Category.NotJunk;
+            await PreviewAsync(window.ResultFiles.Single());
             await Capture("not-junk");
-            if (window.GridResults.SelectedItem is not ResultRow { NotJunk: true, CanSelect: false } ||
+            if (window.DetailPanel.DataContext is not ResultRow { NotJunk: true, CanSelect: false } ||
                 !window.NotJunkButton.IsVisible || window.PickShown.IsVisible)
                 throw new Exception("Corrected photos must be available for undo and excluded from bulk moves.");
             Click(window.NotJunkButton);
+            CheckBrowser(0);
             window.Filter.SelectedIndex = (int)Category.Junk;
-            if (window.GridResults.SelectedItem is not ResultRow { Selected: false, NotJunk: false } ||
-                !window.JunkStat.Text.StartsWith("1 ") ||
+            if (window.ResultFiles.Single() is not { Selected: false, NotJunk: false } ||
+                JunkCount() != 1 ||
                 store.Open(store.History(out _).First()).SelectedFiles().Any(f => f.Path.EndsWith("Night.jpg")))
                 throw new Exception("Undo should restore findings without checking the move box.");
             var scan = store.History(out _).First();
@@ -170,10 +197,10 @@ internal static class WindowTests
             window.Runs.Insert(0, sample);
             window.History.SelectedIndex = 0;
             for (var i = 0; i < 60 && !window.RunButtons.IsEnabled; i++) await Task.Delay(100);
-            Click(window.FlagStat);
-            for (var i = 0; i < 60 && window.DetailPreview.Source is null; i++) await Task.Delay(100);
+            window.Filter.SelectedIndex = (int)Category.Model;
+            await PreviewAsync(window.ResultFiles.Single());
             await Capture("flag-reason");
-            if (!window.FlagStat.IsVisible || !window.FlagPanel.IsVisible || window.FlagReason.Text != reason || !window.EditButton.IsVisible ||
+            if (!window.FlagPanel.IsVisible || window.FlagReason.Text != reason || !window.EditButton.IsVisible ||
                 !window.ProcessButton.IsVisible || !window.CompleteButton.IsVisible || !window.DeleteButton.IsVisible)
                 throw new Exception("Show the model's reason and review actions on flagged photos.");
             var editor = new PhotoEditor(flagged)
@@ -198,7 +225,7 @@ internal static class WindowTests
             }
             finally { editor.Close(); }
             Click(window.ProcessButton);
-            if (window.GridResults.HasItems) throw new Exception("Processed photo remained flagged.");
+            CheckBrowser(0);
             window.Filter.SelectedIndex = (int)Category.Processed;
             Click(window.CompleteButton);
             if (!store.History(out _).Single(r => r.Id == sample.Id).Completed ||
@@ -235,15 +262,17 @@ internal static class WindowTests
                 throw new Exception("Show archived must repopulate empty history without opening a scan.");
             await OpenHistoryAsync(sample.Id);
             window.Filter.SelectedIndex = (int)Category.Processed;
-            if (!window.DeleteButton.IsVisible || window.GridResults.SelectedItem is not ResultRow { Processed: true } processed ||
+            if (!window.DeleteButton.IsVisible || window.ResultFiles.Single() is not { Processed: true } processed ||
                 processed.File.Id != summer.Id)
                 throw new Exception("The archived scan lost the processed photo.");
             Click(window.CompleteButton);
             if (window.ShowArchived.IsChecked != false || window.History.Items.OfType<Run>().Any(r => r.Completed) ||
                 window.History.SelectedItem is not Run current || current.Id != sample.Id || !window.ResultsPage.IsVisible ||
-                window.Filter.SelectedIndex != (int)Category.Processed || window.GridResults.SelectedItem is not ResultRow { Processed: true })
+                window.Filter.SelectedIndex != (int)Category.Processed || !window.ResultFiles.Single().Processed)
                 throw new Exception("Reopening must hide other archived scans and keep the current review selected.");
+            await PreviewAsync(window.ResultFiles.Single());
             Click(window.ProcessButton);
+            CheckBrowser(0);
             if (store.History(out _).Single(r => r.Id == sample.Id).Completed || !store.Open(sample).ModelFlags.Any())
                 throw new Exception("Reopen the scan and return the photo to its review queue.");
             Click(window.NewButton);

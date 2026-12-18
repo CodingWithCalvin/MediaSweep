@@ -9,6 +9,85 @@
   <WindowChrome.WindowChrome>
     <WindowChrome CaptionHeight="38" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
   </WindowChrome.WindowChrome>
+  <Window.Resources>
+    <DataTemplate x:Key="GalleryTile">
+      <Border x:Name="Tile" Background="#16212E" BorderBrush="#314155" BorderThickness="2"
+              Padding="6" CornerRadius="9" Margin="0,0,10,10" SnapsToDevicePixels="True">
+        <DockPanel>
+          <CheckBox x:Name="Pick" DockPanel.Dock="Bottom" Margin="2,7,0,2" Content="Move to quarantine"
+                    IsChecked="{Binding Selected, Mode=OneWay}" IsEnabled="{Binding CanSelect}" Click="ToggleFile"
+                    FontSize="13" Foreground="#CCDEF3" AutomationProperties.Name="{Binding File.Name, StringFormat='Select {0} for quarantine'}"/>
+          <Button x:Name="ViewTile" Margin="0" Padding="0" Click="ViewFile" Cursor="Hand"
+                  Foreground="#F0F4FA" AutomationProperties.Name="{Binding File.Name, StringFormat='Preview {0}'}">
+            <Button.Template>
+              <ControlTemplate TargetType="Button">
+                <Border Background="Transparent"><ContentPresenter/></Border>
+              </ControlTemplate>
+            </Button.Template>
+            <Button.ToolTip>
+              <StackPanel MaxWidth="380">
+                <TextBlock Text="{Binding CurrentPath}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Verdict}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding FlagReason}" TextWrapping="Wrap"/>
+              </StackPanel>
+            </Button.ToolTip>
+            <StackPanel>
+              <Grid Background="#090E15" Height="150" ClipToBounds="True">
+                <local:MediaPreview x:Name="Thumbnail" FilePath="{Binding CurrentPath}" Modified="{Binding File.MTimeTicks}"
+                                    Duration="{Binding File.Dur}" MaxSide="448" Stretch="Uniform"/>
+                <TextBlock x:Name="Missing" Text="Preview unavailable" Foreground="#B4C4DA" FontSize="12"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                <Border x:Name="MediaBadge" Visibility="Collapsed" VerticalAlignment="Top" HorizontalAlignment="Left"
+                        Background="#D4101720" CornerRadius="4" Margin="5" Padding="6,2">
+                  <TextBlock x:Name="MediaLabel" Text="▶  Video" Foreground="White" FontSize="11" FontWeight="SemiBold"/>
+                </Border>
+                <Border x:Name="Keep" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Left"
+                        Background="#12563F" CornerRadius="4" Margin="5" Padding="7,3">
+                  <TextBlock Text="★  Keep" Foreground="#D2FFEB" FontSize="12" FontWeight="SemiBold"/>
+                </Border>
+              </Grid>
+              <TextBlock Text="{Binding File.Name}" Margin="2,7,2,0" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+              <TextBlock Text="{Binding File.Dir}" Margin="2,2,2,0" FontSize="12" Foreground="#A9BBD3" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Text="{Binding Info}" Margin="2,2,2,0" FontSize="12" Foreground="#A9BBD3" TextTrimming="CharacterEllipsis"/>
+              <TextBlock x:Name="Finding" Text="{Binding Verdict}" Margin="2,5,2,0" FontSize="12" Foreground="#F9CA7C"
+                         FontWeight="SemiBold" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="34"/>
+            </StackPanel>
+          </Button>
+        </DockPanel>
+      </Border>
+      <DataTemplate.Triggers>
+        <Trigger SourceName="ViewTile" Property="IsMouseOver" Value="True">
+          <Setter TargetName="Tile" Property="Background" Value="#20344B"/>
+          <Setter TargetName="Tile" Property="BorderBrush" Value="#78B8FF"/>
+        </Trigger>
+        <Trigger SourceName="Thumbnail" Property="Unavailable" Value="True">
+          <Setter TargetName="Missing" Property="Visibility" Value="Visible"/>
+        </Trigger>
+        <DataTrigger Binding="{Binding File.Kind}" Value="video">
+          <Setter TargetName="MediaBadge" Property="Visibility" Value="Visible"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding File.Live}" Value="True">
+          <Setter TargetName="MediaBadge" Property="Visibility" Value="Visible"/>
+          <Setter TargetName="MediaBadge" Property="Background" Value="#6842A4"/>
+          <Setter TargetName="MediaLabel" Property="Text" Value="LIVE"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding CanSelect}" Value="False">
+          <Setter TargetName="Pick" Property="Content" Value="Move unavailable"/>
+          <Setter TargetName="Pick" Property="Foreground" Value="#AAB9CC"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding IsKeeper}" Value="True">
+          <Setter TargetName="Keep" Property="Visibility" Value="Visible"/>
+          <Setter TargetName="Tile" Property="BorderBrush" Value="#50B88E"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Selected}" Value="True">
+          <Setter TargetName="Thumbnail" Property="Opacity" Value="0.58"/>
+          <Setter TargetName="Tile" Property="BorderBrush" Value="#E37978"/>
+          <Setter TargetName="Pick" Property="Foreground" Value="#FFB7B0"/>
+          <Setter TargetName="Pick" Property="FontWeight" Value="SemiBold"/>
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
+  </Window.Resources>
   <Grid x:Name="Shell" Background="{StaticResource CanvasBrush}">
     <Grid.RowDefinitions><RowDefinition Height="38"/><RowDefinition/></Grid.RowDefinitions>
     <DockPanel>
@@ -22,7 +101,7 @@
         <TextBlock Text="MEDIASWEEP" FontSize="10" Foreground="#7E91AB" Margin="9,0,0,0" VerticalAlignment="Center"/>
       </StackPanel>
     </DockPanel>
-    <Grid Grid.Row="1">
+    <Grid Grid.Row="1" x:Name="Workspace">
       <Grid.ColumnDefinitions><ColumnDefinition Width="240"/><ColumnDefinition/></Grid.ColumnDefinitions>
       <Border Background="#0E151F" BorderBrush="#2B3C51" BorderThickness="0,0,1,0" Padding="14,26,14,20">
         <DockPanel>
@@ -218,22 +297,54 @@
 
           <DockPanel x:Name="ResultsPage" Visibility="Collapsed">
             <StackPanel DockPanel.Dock="Top">
-              <UniformGrid Rows="1" Margin="0,0,-8,12">
-                <Border Style="{StaticResource Stat}"><TextBlock x:Name="TotalStat" TextWrapping="Wrap" VerticalAlignment="Center"/></Border>
-                <Border Style="{StaticResource Stat}"><TextBlock x:Name="ExactStat" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="#A6CFFF"/></Border>
-                <Border Style="{StaticResource Stat}"><TextBlock x:Name="SimilarStat" TextWrapping="Wrap" VerticalAlignment="Center"/></Border>
-                <Border Style="{StaticResource Stat}"><TextBlock x:Name="JunkStat" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="#F9CA7C"/></Border>
-                <Button x:Name="RotationStat" Click="ShowFlags" Padding="10,6"
-                        Foreground="#A6CFFF" HorizontalContentAlignment="Left"/>
-                <Button x:Name="FlagStat" Click="ShowFlags" Visibility="Collapsed" Padding="10,6"
-                        Foreground="#A6CFFF" HorizontalContentAlignment="Left" ToolTip="Show photos flagged by the model"/>
-              </UniformGrid>
-              <TextBlock x:Name="ResultWarning" Foreground="#F9CA7C" Margin="0,0,0,10" TextWrapping="Wrap"/>
-              <DockPanel Margin="0,0,0,10">
-                <ComboBox x:Name="Filter" Width="220" SelectionChanged="FilterResults" AutomationProperties.Name="Findings" DockPanel.Dock="Left" Margin="0,0,12,0"/>
-                <StackPanel DockPanel.Dock="Right" x:Name="JunkFilter" Orientation="Horizontal" Margin="12,0,0,0">
-                  <TextBlock Text="{Binding Value, ElementName=Threshold, StringFormat='Minimum {0:F0}'}" VerticalAlignment="Center"/>
-                  <Slider x:Name="Threshold" Minimum="35" Maximum="100" Value="50" Width="120" Margin="8,0,0,0" VerticalAlignment="Center" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="FilterResults" AutomationProperties.Name="Minimum junk score"/>
+              <ListBox x:Name="Filter" SelectionChanged="FilterResults" Background="Transparent" BorderThickness="0"
+                       AutomationProperties.Name="Filter files" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                       ScrollViewer.VerticalScrollBarVisibility="Disabled" Margin="0,0,0,6">
+                <ListBox.ItemsPanel>
+                  <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+                <ListBox.ItemContainerStyle>
+                  <Style TargetType="ListBoxItem">
+                    <Setter Property="Cursor" Value="Hand"/>
+                    <Setter Property="ToolTip" Value="{Binding Hint}"/>
+                    <Setter Property="AutomationProperties.Name" Value="{Binding Label}"/>
+                    <Setter Property="Foreground" Value="#BBCDE3"/>
+                    <Setter Property="Template">
+                      <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                          <Border x:Name="TabBody" CornerRadius="5" BorderThickness="1" BorderBrush="Transparent"
+                                  Background="Transparent" Padding="9,5" Margin="0,0,4,4">
+                            <StackPanel Orientation="Horizontal">
+                              <TextBlock Text="{Binding Label}" FontSize="13" VerticalAlignment="Center"/>
+                              <Border x:Name="Counter" Background="#213247" CornerRadius="9" Margin="7,0,0,0" Padding="6,1">
+                                <TextBlock Text="{Binding Count, StringFormat=N0}" FontSize="12" FontWeight="SemiBold"/>
+                              </Border>
+                            </StackPanel>
+                          </Border>
+                          <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabBody" Property="Background" Value="#19293C"/></Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                              <Setter Property="Foreground" Value="#EAF5FF"/>
+                              <Setter TargetName="TabBody" Property="Background" Value="#203D5E"/>
+                              <Setter TargetName="TabBody" Property="BorderBrush" Value="#77B9FF"/>
+                              <Setter TargetName="Counter" Property="Background" Value="#326396"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="TabBody" Property="BorderBrush" Value="#C5E3FF"/></Trigger>
+                          </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                      </Setter.Value>
+                    </Setter>
+                  </Style>
+                </ListBox.ItemContainerStyle>
+              </ListBox>
+              <TextBlock x:Name="ResultWarning" Foreground="#F9CA7C" Margin="0,0,0,10" TextWrapping="Wrap" MaxHeight="42"
+                         TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+              <DockPanel Margin="0,0,0,12">
+                <TextBlock x:Name="ShownCount" DockPanel.Dock="Right" Foreground="#BBD8FF" FontSize="13" Margin="16,0,0,0" VerticalAlignment="Center"/>
+                <StackPanel DockPanel.Dock="Right" x:Name="JunkFilter" Orientation="Horizontal" Margin="16,0,0,0"
+                            ToolTip="Minimum junk score. Other findings are always included.">
+                  <TextBlock Text="{Binding Value, ElementName=Threshold, StringFormat='Junk score ≥ {0:F0}'}" VerticalAlignment="Center"/>
+                  <Slider x:Name="Threshold" Minimum="35" Maximum="100" Value="50" Width="126" Margin="8,0,0,0" VerticalAlignment="Center" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="FilterResults" AutomationProperties.Name="Minimum junk score"/>
                 </StackPanel>
                 <Button Content="Clear" DockPanel.Dock="Right" Click="ClearSearch" Padding="10,6" Margin="8,0,0,0"/>
                 <Grid>
@@ -258,95 +369,49 @@
               <TextBlock x:Name="SelectionCount" VerticalAlignment="Center" Style="{StaticResource Hint}" Margin="6,0"/>
             </DockPanel>
             <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="2*" MinWidth="250"/></Grid.ColumnDefinitions>
-              <Grid>
-                <DataGrid x:Name="GridResults" RowHeight="76" CanUserSortColumns="False" EnableRowVirtualization="True"
-                          SelectionChanged="ShowDetail" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="Review files">
-                  <DataGrid.Columns>
-                    <DataGridTemplateColumn Header="Move" Width="56">
-                      <DataGridTemplateColumn.CellTemplate>
-                        <DataTemplate>
-                          <CheckBox IsChecked="{Binding Selected, Mode=OneWay}" IsEnabled="{Binding CanSelect}" Click="ToggleFile"
-                                    HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="{Binding File.Name}"/>
-                        </DataTemplate>
-                      </DataGridTemplateColumn.CellTemplate>
-                    </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="Preview" Width="95">
-                      <DataGridTemplateColumn.CellTemplate>
-                        <DataTemplate>
-                          <Grid Margin="4,6" Background="#101720">
-                            <local:MediaPreview FilePath="{Binding CurrentPath}" Modified="{Binding File.MTimeTicks}" Duration="{Binding File.Dur}" MaxSide="180" Stretch="Uniform"/>
-                          </Grid>
-                        </DataTemplate>
-                      </DataGridTemplateColumn.CellTemplate>
-                    </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="File" Width="*" MinWidth="120">
-                      <DataGridTemplateColumn.CellTemplate>
-                        <DataTemplate>
-                          <StackPanel VerticalAlignment="Center" Margin="10,0" ToolTip="{Binding File.Path}">
-                            <TextBlock Text="{Binding File.Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
-                            <TextBlock Text="{Binding Info}" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="#C0CEE0" Margin="0,5,0,0"/>
-                          </StackPanel>
-                        </DataTemplate>
-                      </DataGridTemplateColumn.CellTemplate>
-                    </DataGridTemplateColumn>
-                    <DataGridTextColumn Header="Finding" Binding="{Binding Verdict}" Width="135" ElementStyle="{StaticResource CellText}"/>
-                  </DataGrid.Columns>
-                </DataGrid>
-                <TextBlock x:Name="NoMatches" Style="{StaticResource Hint}" Margin="20,36,20,0" TextAlignment="Center"
-                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
-              </Grid>
-              <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Center" Background="Transparent"/>
-              <Border Grid.Column="2" Style="{StaticResource Card}" Margin="0" Padding="14">
-                <Grid x:Name="DetailPanel">
-                  <Grid.RowDefinitions><RowDefinition Height="2*"/><RowDefinition Height="*" MaxHeight="190"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                  <Grid Background="#0E151F">
-                    <local:MediaPreview x:Name="DetailPreview" FilePath="{Binding CurrentPath}" Modified="{Binding File.MTimeTicks}" Duration="{Binding File.Dur}" MaxSide="1024" Stretch="Uniform"/>
-                    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9EADC0" Text="Preview unavailable">
-                      <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                          <Setter Property="Visibility" Value="Collapsed"/>
-                          <Style.Triggers><DataTrigger Binding="{Binding Unavailable, ElementName=DetailPreview}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
-                        </Style>
-                      </TextBlock.Style>
-                    </TextBlock>
-                  </Grid>
-                  <ScrollViewer x:Name="DetailScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
+              <ListBox x:Name="GridResults" AutomationProperties.Name="File gallery" Background="Transparent" BorderThickness="0"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                       ScrollViewer.CanContentScroll="True" VirtualizingPanel.ScrollUnit="Pixel"
+                       VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                       VirtualizingPanel.CacheLength="0.5" SizeChanged="ResizeGallery" IsTabStop="False">
+                <ListBox.ItemContainerStyle>
+                  <Style TargetType="ListBoxItem">
+                    <Setter Property="Focusable" Value="False"/>
+                    <Setter Property="Template">
+                      <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem"><ContentPresenter HorizontalAlignment="Stretch"/></ControlTemplate>
+                      </Setter.Value>
+                    </Setter>
+                  </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
                     <StackPanel>
-                      <Border x:Name="FlagPanel" Visibility="Collapsed" Background="#272A30" BorderBrush="#F9CA7C"
-                              BorderThickness="3,0,0,0" CornerRadius="3" Padding="10,7" Margin="0,0,0,8">
-                        <StackPanel>
-                          <DockPanel Margin="0,0,0,4">
-                            <TextBlock Text="Why flagged" FontWeight="SemiBold" Foreground="#F9CA7C" Margin="0,0,12,0"/>
-                            <TextBlock Text="{Binding File.Review.Model}" FontSize="12" ToolTip="{Binding File.Review.Model}"
-                                       Foreground="#B7C9E1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                          </DockPanel>
-                          <TextBlock x:Name="FlagReason" Text="{Binding FlagReason}" TextWrapping="Wrap" Foreground="#F0F4FA"/>
-                        </StackPanel>
-                      </Border>
-                      <TextBlock Text="{Binding File.Name}" TextWrapping="Wrap" FontSize="16" FontWeight="SemiBold"/>
-                      <TextBlock Text="{Binding File.Dir}" TextWrapping="Wrap" Style="{StaticResource Hint}" Margin="0,5"/>
-                      <TextBlock Text="{Binding File.Taken}" Style="{StaticResource Hint}"/>
-                      <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" Foreground="#BBD8FF" Margin="0,7,0,0"/>
+                      <DockPanel Margin="0,6,10,9">
+                        <DockPanel.Style>
+                          <Style TargetType="DockPanel">
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding Group}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </DockPanel.Style>
+                        <Button DockPanel.Dock="Right" DataContext="{Binding Group}" Content="Keep all" Click="KeepGroup" Padding="10,5" Margin="0"/>
+                        <Button DockPanel.Dock="Right" DataContext="{Binding Group}" Content="Keep ★ only" Click="KeepBest" Padding="10,5" IsEnabled="{Binding CanKeepBest}"
+                                ToolTip="Select the other available files in this group for quarantine."/>
+                        <TextBlock Text="{Binding Group.Heading}" Foreground="#E4EFFF" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,14,0"/>
+                        <TextBlock Text="{Binding Group.Warning}" Foreground="#F9CA7C" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                      </DockPanel>
+                      <ItemsControl ItemsSource="{Binding Files}" ItemTemplate="{StaticResource GalleryTile}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate><UniformGrid Rows="1" Columns="{Binding Columns}"/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                      </ItemsControl>
                     </StackPanel>
-                  </ScrollViewer>
-                  <WrapPanel Grid.Row="2" Margin="0,4,-6,0">
-                    <WrapPanel.Resources>
-                      <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                        <Setter Property="Padding" Value="10,6"/>
-                        <Setter Property="Margin" Value="0,6,6,0"/>
-                      </Style>
-                    </WrapPanel.Resources>
-                    <Button x:Name="EditButton" Click="EditPhoto" Content="Edit photo" Visibility="Collapsed"
-                            ToolTip="Rotate, crop or adjust the original and save a separate copy."/>
-                    <Button x:Name="ProcessButton" Click="ToggleProcessed" Content="Mark processed" Visibility="Collapsed"/>
-                    <Button x:Name="NotJunkButton" Click="ToggleNotJunk" Content="Not junk" Visibility="Collapsed"/>
-                    <Button x:Name="OpenEditButton" Click="OpenEdit" Content="Open edit" Visibility="Collapsed" ToolTip="{Binding EditedPath}"/>
-                    <Button Content="Open file" Click="OpenMedia"/>
-                    <Button Content="Show in folder" Click="RevealMedia"/>
-                  </WrapPanel>
-                </Grid>
-              </Border>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <TextBlock x:Name="NoMatches" Style="{StaticResource Hint}" Margin="20" HorizontalAlignment="Center"
+                         TextAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
             </Grid>
           </DockPanel>
 
@@ -445,5 +510,77 @@
         </Border>
       </Grid>
     </Grid>
+    <Border x:Name="DetailPanel" Grid.Row="1" Visibility="Collapsed" Background="#FA080D14" Padding="18"
+            KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
+            PreviewKeyDown="PreviewKeys" AutomationProperties.Name="File preview">
+      <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+          <Button x:Name="BackToResults" DockPanel.Dock="Left" Content="←  Back to results" Click="LeavePreview"
+                  ToolTip="Return to the gallery (Esc)"/>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <Button x:Name="PreviousFileButton" Content="←  Previous" Click="PreviousFile" ToolTip="Previous file (Left arrow)"/>
+            <TextBlock x:Name="PreviewPosition" Foreground="#CCDEF3" VerticalAlignment="Center" Margin="6,0,14,0"/>
+            <Button x:Name="NextFileButton" Content="Next  →" Click="NextFile" Margin="0" ToolTip="Next file (Right arrow)"/>
+          </StackPanel>
+          <TextBlock Text="{Binding File.Name}" Foreground="#F0F4FA" Margin="16,0" FontSize="16" FontWeight="SemiBold"
+                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+        </DockPanel>
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="320"/></Grid.ColumnDefinitions>
+          <Grid Background="#070B11" Margin="0,0,16,0">
+            <local:MediaPreview x:Name="DetailPreview" FilePath="{Binding CurrentPath}" Modified="{Binding File.MTimeTicks}"
+                                Duration="{Binding File.Dur}" MaxSide="2048" Stretch="Uniform"/>
+            <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9EADC0" Text="Preview unavailable">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Visibility" Value="Collapsed"/>
+                  <Style.Triggers><DataTrigger Binding="{Binding Unavailable, ElementName=DetailPreview}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </Grid>
+          <Border Grid.Column="1" Style="{StaticResource Card}" Margin="0" Padding="16">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                <CheckBox x:Name="PreviewPick" IsChecked="{Binding Selected, Mode=OneWay}" IsEnabled="{Binding CanSelect}"
+                          Click="ToggleFile" Content="Move to quarantine" Foreground="#F0F4FA" Margin="0,0,0,8"/>
+                <WrapPanel Margin="0,0,-6,0">
+                  <WrapPanel.Resources>
+                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                      <Setter Property="Padding" Value="10,8"/>
+                      <Setter Property="Margin" Value="0,6,6,0"/>
+                    </Style>
+                  </WrapPanel.Resources>
+                  <Button x:Name="EditButton" Click="EditPhoto" Content="Edit photo" Visibility="Collapsed"
+                          ToolTip="Rotate, crop or adjust the photo. Replace the original or save a copy."/>
+                  <Button x:Name="ProcessButton" Click="ToggleProcessed" Content="Mark processed" Visibility="Collapsed"/>
+                  <Button x:Name="NotJunkButton" Click="ToggleNotJunk" Content="Not junk" Visibility="Collapsed"/>
+                  <Button x:Name="OpenEditButton" Click="OpenEdit" Content="Open edit" Visibility="Collapsed" ToolTip="{Binding EditedPath}"/>
+                  <Button Content="Open file" Click="OpenMedia"/>
+                  <Button Content="Show in folder" Click="RevealMedia"/>
+                </WrapPanel>
+              </StackPanel>
+              <ScrollViewer x:Name="DetailScroll" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                  <TextBlock Text="{Binding Verdict}" TextWrapping="Wrap" FontSize="16" FontWeight="SemiBold" Foreground="#BBD8FF" Margin="0,0,0,12"/>
+                  <Border x:Name="FlagPanel" Visibility="Collapsed" Background="#272A30" BorderBrush="#F9CA7C"
+                          BorderThickness="3,0,0,0" CornerRadius="3" Padding="10,9" Margin="0,0,0,12">
+                    <StackPanel>
+                      <TextBlock Text="Why flagged" FontWeight="SemiBold" Foreground="#F9CA7C"/>
+                      <TextBlock x:Name="FlagReason" Text="{Binding FlagReason}" TextWrapping="Wrap" Foreground="#F0F4FA" Margin="0,6"/>
+                      <TextBlock Text="{Binding File.Review.Model}" FontSize="12" Foreground="#B7C9E1" TextWrapping="Wrap"/>
+                    </StackPanel>
+                  </Border>
+                  <TextBlock Text="{Binding CurrentPath}" TextWrapping="Wrap" Foreground="#F0F4FA"/>
+                  <TextBlock Text="{Binding Info}" Style="{StaticResource Hint}" Margin="0,8,0,2"/>
+                  <TextBlock Text="{Binding File.Taken}" Style="{StaticResource Hint}"/>
+                  <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" Foreground="#BBD8FF" Margin="0,14,0,0"/>
+                </StackPanel>
+              </ScrollViewer>
+            </DockPanel>
+          </Border>
+        </Grid>
+      </DockPanel>
+    </Border>
   </Grid>
 </Window>
