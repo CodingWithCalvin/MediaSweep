@@ -10,6 +10,8 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // Application.Run(window) can supply an already configured workspace.
+        if (MainWindow is not null) return;
         try
         {
             var store = new ScanStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MediaSweep"));

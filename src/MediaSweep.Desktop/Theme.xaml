@@ -217,7 +217,7 @@
               <Setter TargetName="TabBody" Property="BorderBrush" Value="#78B8FF" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
-              <Setter TargetName="TabBody" Property="Opacity" Value="0.4" />
+              <Setter TargetName="TabBody" Property="Opacity" Value="0.75" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>

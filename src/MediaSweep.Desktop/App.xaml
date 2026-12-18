@@ -1,5 +1,10 @@
 <Application x:Class="MediaSweep.Desktop.App" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" ThemeMode="Dark">
   <Application.Resources>
-    <ResourceDictionary Source="Theme.xaml"/>
+    <!-- Keep WPF's dark control styles when adding the MediaSweep palette. -->
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="Theme.xaml"/>
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
   </Application.Resources>
 </Application>

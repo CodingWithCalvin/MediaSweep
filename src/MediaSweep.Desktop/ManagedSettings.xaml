@@ -53,16 +53,42 @@
     </Border>
 
     <StackPanel x:Name="ManagedPanel">
+      <Border Style="{StaticResource SettingsCard}">
+        <StackPanel>
+          <StackPanel x:Name="SetupControls">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" x:Name="PrepareProfile" Click="Prepare" Style="{StaticResource Primary}"
+                      Margin="16,0,0,0" VerticalAlignment="Top" Content="Verify profile and runtime"/>
+              <StackPanel>
+                <TextBlock Text="Download or verify SmolVLM" Style="{StaticResource Section}"/>
+                <TextBlock x:Name="ProfileName" TextWrapping="Wrap"/>
+                <TextBlock x:Name="RuntimeStatus" TextWrapping="Wrap" Foreground="#BBD8FF" Margin="0,4,0,0"/>
+              </StackPanel>
+            </DockPanel>
+            <TextBlock Text="Model storage folder" Margin="0,10,0,0"/>
+            <DockPanel>
+              <Button Style="{StaticResource Browse}" Content="Browse" Click="BrowseFolder" AutomationProperties.Name="Browse model storage folder"/>
+              <TextBox x:Name="Storage" AutomationProperties.Name="Model storage folder"/>
+            </DockPanel>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,6" Text="For a new download, enable both permissions below. To reuse installed files, choose their folder and verify offline."/>
+            <CheckBox x:Name="Downloads" Content="Allow model and runtime downloads"/>
+            <StackPanel IsEnabled="{Binding IsChecked, ElementName=Downloads}" Margin="24,0,0,0">
+              <CheckBox x:Name="Experimental" Content="Allow experimental model downloads"/>
+              <CheckBox x:Name="Automatic" Content="Download missing files when AI review starts (optional)"/>
+            </StackPanel>
+          </StackPanel>
+          <DockPanel x:Name="Feedback" Margin="0,12,0,0" Visibility="Collapsed">
+            <Button x:Name="Stop" DockPanel.Dock="Right" Content="Cancel" Margin="12,0,0,0" Click="CancelSetup" Visibility="Collapsed"/>
+            <TextBlock x:Name="SetupStatus" VerticalAlignment="Center" Foreground="#BBD8FF" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          </DockPanel>
+        </StackPanel>
+      </Border>
+
       <Border x:Name="ModelCard" Style="{StaticResource SettingsCard}">
         <StackPanel>
           <DockPanel>
             <Button DockPanel.Dock="Right" Content="Refresh list" Padding="12,5" Margin="0,0,0,12" Click="RefreshList"/>
-            <TextBlock Text="Local models" Style="{StaticResource Section}"/>
-          </DockPanel>
-          <TextBlock Text="Model storage folder"/>
-          <DockPanel>
-            <Button Style="{StaticResource Browse}" Content="Browse" Click="BrowseFolder" AutomationProperties.Name="Browse model storage folder"/>
-            <TextBox x:Name="Storage" AutomationProperties.Name="Model storage folder"/>
+            <TextBlock Text="Model files" Style="{StaticResource Section}"/>
           </DockPanel>
           <TextBlock Text="Vision model (.gguf)"/>
           <DockPanel>
@@ -75,7 +101,7 @@
             <ComboBox x:Name="Projector" Style="{StaticResource GgufPicker}" AutomationProperties.Name="Vision projector GGUF file"/>
           </DockPanel>
           <TextBlock x:Name="DiscoveryHint" Style="{StaticResource Hint}"/>
-          <TextBlock Text="Leave both files blank to use the pinned profile below." Style="{StaticResource Hint}" Margin="0,4,0,0"/>
+          <TextBlock Text="Leave both fields blank to use SmolVLM, or choose a custom model and its matching projector." Style="{StaticResource Hint}" Margin="0,4,0,0"/>
         </StackPanel>
       </Border>
 
@@ -101,34 +127,13 @@
             </StackPanel>
           </UniformGrid>
           <TextBlock Style="{StaticResource Hint}" Text="Set prompt threads to 0 to match generation. Set GPU layers to 0 for CPU only, or use Vulkan for GPU acceleration. Larger contexts use more memory."/>
-        </StackPanel>
-      </Border>
-
-      <Border Style="{StaticResource SettingsCard}">
-        <StackPanel>
-          <StackPanel x:Name="SetupControls">
-            <TextBlock Text="Managed llama-server" Style="{StaticResource Section}"/>
-            <TextBlock x:Name="RuntimeStatus" TextWrapping="Wrap" Foreground="#BBD8FF"/>
-            <TextBlock x:Name="RuntimePath" Style="{StaticResource Hint}" Margin="0,4,0,0"/>
-            <TextBlock Text="Pinned download profile" FontWeight="SemiBold" Margin="0,16,0,4"/>
-            <TextBlock x:Name="ProfileName" TextWrapping="Wrap"/>
-            <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,12" Text="Allow both runtime and experimental downloads to install this profile. MediaSweep verifies downloads against pinned SHA-256 hashes. Installed files can be verified offline."/>
-            <CheckBox x:Name="Downloads" Content="Allow model and runtime downloads"/>
-            <StackPanel IsEnabled="{Binding IsChecked, ElementName=Downloads}" Margin="24,0,0,12">
-              <CheckBox x:Name="Experimental" Content="Allow experimental model downloads"/>
-              <CheckBox x:Name="Automatic" Content="Download missing files when AI review starts"/>
-            </StackPanel>
-            <WrapPanel>
-              <Button x:Name="PrepareProfile" Click="Prepare" Content="Verify model and runtime"/>
-              <Button x:Name="PrepareRuntime" Click="Prepare" Content="Verify runtime only"/>
-            </WrapPanel>
-          </StackPanel>
-          <DockPanel x:Name="Feedback" Margin="0,12,0,0" Visibility="Collapsed">
-            <Button x:Name="Stop" DockPanel.Dock="Right" Content="Cancel" Margin="12,0,0,0" Click="CancelSetup" Visibility="Collapsed"/>
-            <TextBlock x:Name="SetupStatus" VerticalAlignment="Center" Foreground="#BBD8FF" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          <DockPanel Margin="0,14,0,0">
+            <Button DockPanel.Dock="Left" x:Name="PrepareRuntime" Click="Prepare" Content="Verify runtime only"/>
+            <TextBlock x:Name="RuntimePath" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="6,0,0,0"/>
           </DockPanel>
         </StackPanel>
       </Border>
+
     </StackPanel>
   </StackPanel>
 </UserControl>
