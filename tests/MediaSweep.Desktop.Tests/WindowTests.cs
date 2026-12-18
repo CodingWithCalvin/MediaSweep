@@ -68,8 +68,18 @@ internal static class WindowTests
                 using var file = File.Create(Path.Combine(output, name + ".png"));
                 encoder.Save(file);
             }
+            var albums = Directory.CreateDirectory(Path.Combine(work, "Albums")).FullName;
+            window.Sources.Text = library + Path.DirectorySeparatorChar;
+            if (window.ScanName.Text != "Pictures") throw new Exception("Use the folder name even with a trailing slash.");
+            window.Sources.Text = albums;
+            if (window.ScanName.Text != "Albums") throw new Exception("The default scan name must follow the first folder.");
+            const string customName = "Summer photos";
+            window.ScanName.Text = customName;
             window.Sources.Text = library;
-            window.ScanName.Text = "Pictures";
+            if (window.ScanName.Text != customName) throw new Exception("Editing the first folder replaced a custom scan name.");
+            window.Sources.AppendText(Environment.NewLine + albums);
+            if (window.ScanName.Text != customName) throw new Exception("Adding a folder replaced a custom scan name.");
+            window.Sources.Text = library;
             await Capture("overview");
             CheckLabel(window.IncludeVideos);
             CheckLabel(window.IncludeCloud);
@@ -114,8 +124,8 @@ internal static class WindowTests
                 throw new Exception("Settings did not retain model, projector, or performance choices.");
             for (var i = 0; i < 60 && !window.RescanButton.IsEnabled; i++) await Task.Delay(100);
             Click(window.RescanButton);
-            if (window.Sources.Text != library || window.UseVision.IsChecked != false)
-                throw new Exception("Scan again must retain source and options.");
+            if (window.Sources.Text != library || window.ScanName.Text != customName || window.UseVision.IsChecked != false)
+                throw new Exception("Scan again must retain the custom name, source and options.");
             using (var dark = new MagickImage(MagickColors.Black, 640, 480))
                 dark.Write(Path.Combine(library, "Night.jpg"));
             window.UseVision.IsChecked = true;

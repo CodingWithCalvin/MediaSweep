@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private Review? _review;
     private CancellationTokenSource? _cancel, _skip;
     private bool _busy, _updating;
+    private bool _customScanName;
     private FrameworkElement _page = null!;
     internal ObservableCollection<Run> Runs { get; }
 
@@ -26,6 +27,12 @@ public partial class MainWindow : Window
     {
         _store = store;
         InitializeComponent();
+        Sources.TextChanged += (_, _) =>
+        {
+            if (!_customScanName) ScanName.Text = SuggestedScanName();
+        };
+        ScanName.TextChanged += (_, _) =>
+            _customScanName = !string.IsNullOrWhiteSpace(ScanName.Text) && ScanName.Text != SuggestedScanName();
         ManagedPanel.BusyChanged += SetBusy;
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
@@ -107,8 +114,8 @@ public partial class MainWindow : Window
         History.UnselectAll();
         _run = null;
         SetReview(null);
-        ScanName.Text = run?.Name ?? "";
         Sources.Text = run?.Library ?? "";
+        ScanName.Text = run?.Name ?? "";
         IncludeVideos.IsChecked = run?.Videos ?? true;
         IncludeCloud.IsChecked = run?.Cloud ?? false;
         CheckRotation.IsChecked = run?.Options.CheckRotation ?? true;
@@ -188,8 +195,8 @@ public partial class MainWindow : Window
         ScanLabel.Text = _run is null ? "Start scan" : "Start new scan";
         UpdateEngine();
         if (_run is null) return;
-        ScanName.Text = _run.Name;
         Sources.Text = _run.Library;
+        ScanName.Text = _run.Name;
         IncludeVideos.IsChecked = _run.Videos;
         IncludeCloud.IsChecked = _run.Cloud;
         CheckRotation.IsChecked = _run.CheckRotation;
@@ -265,12 +272,20 @@ public partial class MainWindow : Window
 
     private static string[] Lines(string input) => input.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
+    private string SuggestedScanName()
+    {
+        var first = Lines(Sources.Text).FirstOrDefault()?.Trim('"');
+        if (string.IsNullOrEmpty(first) || !Path.IsPathFullyQualified(first)) return "";
+        // Paths can be incomplete while typing. StartScan validates them before scanning.
+        try { return new DirectoryInfo(first).Name; }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { return ""; }
+    }
+
     private void PickFolders(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFolderDialog { Title = "Choose folders to scan", Multiselect = true };
         if (dialog.ShowDialog(this) != true) return;
         Sources.Text = string.Join(Environment.NewLine, Lines(Sources.Text).Concat(dialog.FolderNames).Distinct(StringComparer.OrdinalIgnoreCase));
-        if (string.IsNullOrWhiteSpace(ScanName.Text)) ScanName.Text = new DirectoryInfo(dialog.FolderNames[0]).Name;
     }
 
     private async void StartScan(object sender, RoutedEventArgs e)

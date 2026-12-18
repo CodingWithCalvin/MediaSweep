@@ -143,16 +143,17 @@
                   <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                     <StackPanel>
                       <TextBlock Text="1 · Source folders" Style="{StaticResource Section}"/>
-                      <TextBlock Text="Scan name" Style="{StaticResource Hint}"/>
-                      <TextBox x:Name="ScanName" MaxLength="120" AutomationProperties.Name="Scan name"/>
                       <TextBlock Text="Folders to scan, one per line" Style="{StaticResource Hint}"/>
                       <DockPanel>
-                        <Button DockPanel.Dock="Right" Margin="10,5,0,14" VerticalAlignment="Top" Click="PickFolders">
+                        <Button DockPanel.Dock="Right" Margin="10,5,0,0" VerticalAlignment="Top" Click="PickFolders">
                           <StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource FolderIcon}" Margin="0,0,8,0"/><TextBlock Text="Browse"/></StackPanel>
                         </Button>
-                        <TextBox x:Name="Sources" AcceptsReturn="True" MinLines="2" MaxLines="5" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Source folders"/>
+                        <TextBox x:Name="Sources" Margin="0,5,0,6" AcceptsReturn="True" MinLines="2" MaxLines="5" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Source folders"/>
                       </DockPanel>
                       <TextBlock Style="{StaticResource Hint}" Text="Includes subfolders. MediaSweep skips its own reports and quarantine folders."/>
+                      <TextBlock Text="Scan name" Style="{StaticResource Hint}" Margin="0,14,0,0"/>
+                      <TextBox x:Name="ScanName" Margin="0,5,0,0" MaxLength="120" AutomationProperties.Name="Scan name"
+                               ToolTip="Defaults to the first folder’s name. Enter a different name here if you prefer."/>
                     </StackPanel>
                   </Border>
                   <Border Style="{StaticResource Card}" Margin="0,0,0,16">
