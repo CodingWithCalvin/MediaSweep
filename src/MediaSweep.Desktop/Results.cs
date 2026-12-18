@@ -25,6 +25,7 @@ public partial class MainWindow
         if (review is null) return;
         var data = review.Data;
         var warnings = new List<string>();
+        if (data.Errors.Count > 0) warnings.Add($"Unreadable files · {data.Errors.Count:N0}. Choose Unreadable for details.");
         if (_run?.Warning is { } warning) warnings.Add(warning);
         if (data.Stats.Videos > 0 && !data.Stats.VideosAnalyzed) warnings.Add("Install ffmpeg for video previews and similarity checks.");
         if (data.Stats.SkippedCloudOnly > 0) warnings.Add($"Skipped {data.Stats.SkippedCloudOnly:N0} cloud-only files.");

@@ -41,7 +41,7 @@ internal sealed partial class ScanStore
                     // Uniform frames have no useful orientation. Keep them for ordinary junk scoring.
                     if (photo.Quality is not { Contrast: < 2 })
                     {
-                        var preview = ImageAnalyzer.Preview(photo.Path, 224);
+                        var preview = ReviewPreview(results, photo, 224);
                         var key = RotationDetector.CacheVersion + "/" + Convert.ToHexString(SHA256.HashData(preview));
                         if (cache.TryGetValue(key, out var finding)) cached++;
                         else
@@ -59,7 +59,7 @@ internal sealed partial class ScanStore
                     }
                     checkedCount++;
                 }
-                catch (Exception ex) when (ex is ImageMagick.MagickException or FileNotFoundException or UnauthorizedAccessException)
+                catch (Exception ex) when (photo.Error is not null || ex is ImageMagick.MagickException or FileNotFoundException or UnauthorizedAccessException)
                 {
                     if (++failures <= 5) run.Log($"Skipped rotation for {Path.GetFileName(photo.Path)} · {ex.Message}");
                 }

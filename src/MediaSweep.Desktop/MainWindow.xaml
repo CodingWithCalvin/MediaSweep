@@ -63,7 +63,7 @@
             </Button.ToolTip>
             <StackPanel>
               <Grid Background="#090E15" Height="210" ClipToBounds="True">
-                <local:MediaPreview x:Name="Thumbnail" FilePath="{Binding CurrentPath}" Modified="{Binding File.MTimeTicks}"
+                <local:MediaPreview x:Name="Thumbnail" FilePath="{Binding PreviewPath}" Modified="{Binding File.MTimeTicks}"
                                     Duration="{Binding File.Dur}" MaxSide="640" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
                 <TextBlock x:Name="Missing" Text="Preview unavailable" Foreground="#B4C4DA" FontSize="12"
                            HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
@@ -557,7 +557,7 @@
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="320"/></Grid.ColumnDefinitions>
           <Grid Background="#070B11" Margin="0,0,16,0">
-            <local:MediaPreview x:Name="DetailPreview" FilePath="{Binding CurrentPath}" Modified="{Binding File.MTimeTicks}"
+            <local:MediaPreview x:Name="DetailPreview" FilePath="{Binding PreviewPath}" Modified="{Binding File.MTimeTicks}"
                                 Duration="{Binding File.Dur}" MaxSide="2048" Stretch="Uniform"/>
             <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9EADC0" Text="Preview unavailable">
               <TextBlock.Style>

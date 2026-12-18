@@ -211,6 +211,38 @@ internal static class WorkflowTests
             "Rescanning must apply Not junk before checking the rotation cache and exporting the report.");
 
         await CheckIncompleteReplies(work);
+        await CheckReadRecovery(work);
+    }
+
+    private static async Task CheckReadRecovery(string work)
+    {
+        var library = Directory.CreateDirectory(Path.Combine(work, "read-recovery")).FullName;
+        var nested = Directory.CreateDirectory(Path.Combine(library, "nested")).FullName;
+        var path = Path.Combine(nested, "photo.jpg");
+        using (var image = new MagickImage(MagickColors.Blue, 160, 120))
+            image.Write(path);
+        File.Copy(path, Path.Combine(library, "photo - Copy.jpg"));
+        var store = new ScanStore(Path.Combine(work, "read-history"));
+        using var vision = new LocalVision(new PhotoHandler());
+        Run NewRun() => new(Guid.NewGuid().ToString("N"), "Read recovery", [library], false, false, false,
+            new Preferences { CheckRotation = false }, DateTimeOffset.UtcNow);
+
+        var first = NewRun();
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            await store.ScanAsync(first, vision, _ => { }, CancellationToken.None);
+        var report = store.Open(first);
+        var unreadable = report.Rows(Category.Errors, "", 50).Single();
+        Check(first.Ready && report.Data.Files.Count == 2 && report.SelectedFiles().Count == 0 &&
+              unreadable.CurrentPath == path && unreadable.PreviewPath is null && !unreadable.CanSelect,
+            "Finish the scan without retrying an unreadable photo for preview or suggesting moves.");
+
+        var retry = NewRun();
+        var progress = new List<ScanProgress>();
+        await store.ScanAsync(retry, vision, progress.Add, CancellationToken.None);
+        var recovered = store.Open(retry);
+        Check(retry.Ready && recovered.Data.Errors.Count == 0 && recovered.Data.Exact.Count == 1 &&
+              progress.Any(p => p.Stage == "Analysing photos" && p.Total == 1 && p.Completed == 1),
+            "Retry only the failed photo even when its size and timestamp have not changed.");
     }
 
     private static async Task CheckIncompleteReplies(string work)

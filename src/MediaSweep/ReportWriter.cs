@@ -43,7 +43,7 @@ public static class ReportWriter
         var protectedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var m in r.All)
         {
-            if (Resolved(m))
+            if (Resolved(m) || (!includeAll && m.Error is not null))
             {
                 protectedPaths.Add(m.Path);
                 if (m.LivePhotoImage is { } image) protectedPaths.Add(image);
@@ -98,14 +98,32 @@ public static class ReportWriter
 
     public static async Task<string> WriteAsync(ScanResults r, ScanOptions o, CancellationToken ct)
     {
-        var data = CreateData(r, o);
-        var template = LoadTemplate();
-        var json = JsonSerializer.Serialize(data, Json); // default encoder escapes <, >, & so it is safe inside <script>
-        var html = template.Replace("__MEDIASWEEP_DATA__", json, StringComparison.Ordinal);
+        ct.ThrowIfCancellationRequested();
         var path = Path.GetFullPath(Path.Combine(o.OutDir, "report.html"));
-        await File.WriteAllTextAsync(path, html, Encoding.UTF8, ct);
+        await WriteHtmlAsync(CreateData(r, o), path, ct);
         await WriteCsvAsync(r.All, Path.Combine(o.OutDir, "analysis.csv"), ct);
         return path;
+    }
+
+    private static StreamWriter OpenWriter(string path) =>
+        new(new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 4096, useAsync: true),
+            Encoding.UTF8, 16 * 1024);
+
+    private static async Task WriteHtmlAsync(ReportDto data, string path, CancellationToken ct)
+    {
+        const string marker = "__MEDIASWEEP_DATA__";
+        var template = LoadTemplate();
+        int split = template.IndexOf(marker, StringComparison.Ordinal);
+        if (split < 0) throw new InvalidOperationException("Report template is missing the data placeholder.");
+
+        ct.ThrowIfCancellationRequested();
+        await using var writer = OpenWriter(path);
+        await writer.WriteAsync(template.AsMemory(0, split), ct);
+        // Flush the UTF-8 BOM and prefix before streaming script-safe JSON into the same file.
+        await writer.FlushAsync(ct);
+        await JsonSerializer.SerializeAsync(writer.BaseStream, data, Json, ct);
+        await writer.WriteAsync(template.AsMemory(split + marker.Length), ct);
+        await writer.FlushAsync(ct);
     }
 
     /// <summary>Raw measurements for every file, for spreadsheet digging and threshold tuning.</summary>
@@ -114,12 +132,17 @@ public static class ReportWriter
         static string Q(string? s) => s is null ? "" : "\"" + s.Replace("\"", "\"\"") + "\"";
         static string N(double? d) => d?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "";
 
+        ct.ThrowIfCancellationRequested();
+        await using var writer = OpenWriter(path);
         var sb = new StringBuilder();
         bool hasReviews = all.Any(m => m.Review is not null);
         sb.Append("path,kind,size,width,height,taken,duration,junk_score,junk_reasons,sharpness,mean_luma,contrast,p01,p05,p95,p99,structure,texture_cv,motion_ratio,detail,damaged,full_hash,error");
-        sb.AppendLine(hasReviews ? ",local_model,model_flagged,model_reason" : "");
+        if (hasReviews) sb.Append(",local_model,model_flagged,model_reason");
+        await writer.WriteLineAsync(sb, ct);
         foreach (var m in all.OrderBy(m => m.Path, StringComparer.OrdinalIgnoreCase))
         {
+            ct.ThrowIfCancellationRequested();
+            sb.Clear();
             // Videos: report the median frame so the columns stay comparable.
             var q = m.Quality ?? (m.Frames is { Length: > 0 } f ? f.OrderBy(x => x.Sharpness).ElementAt(f.Length / 2) : null);
             sb.AppendJoin(',',
@@ -134,10 +157,10 @@ public static class ReportWriter
                 var reason = m.Review is { } review ? "Review: " + review.Reason : null;
                 sb.Append(',').AppendJoin(',', Q(m.Review?.Model), m.Review?.Flagged.ToString() ?? "", Q(reason));
             }
-            sb.AppendLine();
+            await writer.WriteLineAsync(sb, ct);
         }
 
-        await File.WriteAllTextAsync(path, sb.ToString(), Encoding.UTF8, ct);
+        await writer.FlushAsync(ct);
     }
 
     // Encode each filename component as literal text, including names such as "Photo %41 #1.jpg".

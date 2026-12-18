@@ -64,7 +64,8 @@ public sealed class AnalysisCache
     {
         lock (_gate)
         {
-            if (_entries.TryGetValue(f.Path, out var m) &&
+            // A read can succeed after a drive or cloud file recovers without a timestamp change.
+            if (_entries.TryGetValue(f.Path, out var m) && m.Error is null &&
                 m.Size == f.Size && m.MTimeTicks == f.MTimeTicks && m.Version == MediaInfo.CurrentVersion && m.Kind == f.Kind)
             {
                 return m;
@@ -72,7 +73,8 @@ public sealed class AnalysisCache
 
             m = new MediaInfo { Path = f.Path, Kind = f.Kind, Size = f.Size, MTimeTicks = f.MTimeTicks };
             _entries[f.Path] = m;
-            _storage?.Record(m);
+            // The analysis and hashing workers record actual results. Queuing a JSON snapshot
+            // of every empty record here would make the first checkpoint scale with the library.
             return m;
         }
     }

@@ -130,6 +130,7 @@ internal sealed partial class ScanStore
             }, analysisCache: Database.LoadAnalysis());
             var data = CreateData(results, options, includeAll: true);
             run.Log($"{data.Stats.Photos:N0} photos · {data.Stats.Videos:N0} videos · {data.Errors.Count:N0} unreadable");
+            foreach (var error in data.Errors.Take(5)) run.Log($"Unreadable · {error.Path} · {error.Error}");
             if (results.SkippedCloudOnly + results.SkippedEmpty > 0)
                 run.Log($"Skipped {results.SkippedCloudOnly:N0} cloud-only files and {results.SkippedEmpty:N0} empty files.");
             if (!results.VideosAnalyzed && data.Stats.Videos > 0)
@@ -154,6 +155,19 @@ internal sealed partial class ScanStore
     private sealed class SetupProgress(Action<ScanProgress> report) : IProgress<string>
     {
         public void Report(string value) => report(new(value, 0, null));
+    }
+
+    // A cached analysis may be valid even though the original has since become unreadable.
+    // Record this as a file error so later review stages and the gallery skip the same source.
+    private static byte[] ReviewPreview(ScanResults results, MediaInfo photo, int size)
+    {
+        try { return ImageAnalyzer.Preview(photo.Path, size); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            photo.Error = ex.Message;
+            results.Errors.Add(photo);
+            throw;
+        }
     }
 
     private async Task InspectPhotosAsync(ScanResults results, Run run, LocalVision vision,
@@ -208,7 +222,7 @@ internal sealed partial class ScanStore
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    var jpeg = ImageAnalyzer.Preview(photo.Path, 768);
+                    var jpeg = ReviewPreview(results, photo, 768);
                     var key = version + "/" + Convert.ToHexString(SHA256.HashData(jpeg));
                     if (cache.TryGetValue(key, out var finding))
                     {
@@ -228,8 +242,8 @@ internal sealed partial class ScanStore
                     if (checkedCount % 100 == 0) SaveCache();
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested &&
-                    ex is JsonException or InvalidDataException or TimeoutException or ImageMagick.MagickException
-                        or FileNotFoundException or UnauthorizedAccessException)
+                    (photo.Error is not null || ex is JsonException or InvalidDataException or TimeoutException
+                        or ImageMagick.MagickException or FileNotFoundException or UnauthorizedAccessException))
                 {
                     if (++failures <= 5) run.Log($"Skipped {Path.GetFileName(photo.Path)} · {ex.Message}");
                     // A bad answer is specific to this photo. Only live requests tell us whether

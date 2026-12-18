@@ -13,6 +13,8 @@ public static class ImageAnalyzer
         ".jpg", ".jpeg", ".jpe", ".jfif",
     };
 
+    internal static bool IsJpeg(string path) => JpegExtensions.Contains(Path.GetExtension(path));
+
     static ImageAnalyzer()
     {
         // We parallelise across files; stop ImageMagick from also spinning up threads per image.
@@ -52,24 +54,14 @@ public static class ImageAnalyzer
     /// </summary>
     private static MagickImage Load(string path, int maxSide, out int fullW, out int fullH, out DateTime? takenAt, Action<string>? onWarning = null)
     {
-        var settings = new MagickReadSettings();
+        var settings = new MagickReadSettings { FrameCount = 1 };
         settings.SetDefine(MagickFormat.Jpeg, "size", $"{maxSide}x{maxSide}");
 
         var img = new MagickImage();
         if (onWarning is not null) img.Warning += (_, e) => onWarning(e.Message);
         try
         {
-            img.Read(path, settings);
-            fullW = (int)img.Width;
-            fullH = (int)img.Height;
-
-            if (JpegExtensions.Contains(Path.GetExtension(path)))
-            {
-                // The size hint means the decoded image is already scaled; ping the header for real dimensions.
-                var info = new MagickImageInfo(path);
-                fullW = (int)info.Width;
-                fullH = (int)info.Height;
-            }
+            ReadPhoto(img, path, settings, out fullW, out fullH);
 
             takenAt = ReadTakenAt(img);
 
@@ -99,6 +91,54 @@ public static class ImageAnalyzer
         {
             img.Dispose();
             throw;
+        }
+    }
+
+    // Passing a filename lets native codecs memory-map the original. A bad sector then faults
+    // the process before the scanner can catch it. Keep all source reads on a managed stream,
+    // including the header read for JPEGs decoded at reduced resolution.
+    private static void ReadPhoto(MagickImage image, string path, MagickReadSettings settings,
+        out int width, out int height)
+    {
+        using var input = new PhotoStream(path);
+        try
+        {
+            image.Read(input, settings);
+            width = (int)image.Width;
+            height = (int)image.Height;
+            if (input.Failure is null && IsJpeg(path))
+            {
+                input.Position = 0;
+                var info = new MagickImageInfo(input);
+                width = (int)info.Width;
+                height = (int)info.Height;
+            }
+        }
+        catch (MagickException) when (input.Failure is not null)
+        {
+            throw input.Failure;
+        }
+
+        // A decoder may accept a short read and return a partially filled image.
+        if (input.Failure is not null) throw input.Failure;
+    }
+
+    private sealed class PhotoStream(string path)
+        : FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 64 * 1024)
+    {
+        // Magick.NET converts stream callback exceptions to end-of-input. Retain the original
+        // I/O error and stop reading this file until the caller starts another scan.
+        public IOException? Failure { get; private set; }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (Failure is not null) return 0;
+            try { return base.Read(buffer, offset, count); }
+            catch (IOException ex)
+            {
+                Failure = ex;
+                return 0;
+            }
         }
     }
 

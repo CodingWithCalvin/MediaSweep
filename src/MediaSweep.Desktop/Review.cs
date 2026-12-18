@@ -13,6 +13,7 @@ internal sealed class ResultRow(FileDto file, string currentPath, string verdict
 {
     public FileDto File { get; } = file;
     public string CurrentPath { get; } = currentPath;
+    public string? PreviewPath { get; init; } = currentPath;
     public string Verdict { get; } = verdict;
     public string Detail { get; } = detail;
     public bool Suggested { get; } = suggested;
@@ -94,7 +95,8 @@ internal sealed class Review
     private bool Resolved(int id) => Decisions.GetValueOrDefault(id) is { State: not ReviewState.Pending } or { Replacement: not null };
 
     private bool Protected(FileDto file) => _staleMoves.Contains(file.Id) || Resolved(file.Id) ||
-        (file.Companion is { } path && _byPath.TryGetValue(path, out var clip) && Resolved(clip.Id));
+        _errors.ContainsKey(file.Path) || (file.Companion is { } path &&
+            (_errors.ContainsKey(path) || (_byPath.TryGetValue(path, out var clip) && Resolved(clip.Id))));
 
     private void ProtectReplacements()
     {
@@ -126,7 +128,7 @@ internal sealed class Review
             : file;
     }
 
-    private bool CanSelect(FileDto file) => !Protected(file) && !_moved.ContainsKey(file.Path) && !_errors.ContainsKey(file.Path);
+    private bool CanSelect(FileDto file) => !Protected(file) && !_moved.ContainsKey(file.Path);
 
     public IEnumerable<FileDto> JunkFiles(int minScore) => Data.Junk.Select(id => Data.Files[id])
         .Where(f => !Resolved(f.Id) && f.Junk >= minScore / 100d);
@@ -261,14 +263,16 @@ internal sealed class Review
             {
                 if (f.Reasons.Count > 0) detail.Add($"Junk score {f.Junk * 100:0} · {string.Join(", ", f.Reasons)}");
                 if (f.Review is { Flagged: false } review) detail.Add($"{review.Model} · {review.Reason}");
-                if (f.Companion is not null) detail.Add(Protected(f)
-                    ? "The linked clip is excluded from moves. Undo that choice to move this pair."
+                if (f.Companion is not null) detail.Add(_errors.ContainsKey(f.Companion)
+                    ? "The linked clip is unreadable. This pair cannot be moved."
+                    : Protected(f) ? "The linked clip is excluded from moves."
                     : "Includes " + Path.GetFileName(f.Companion) + " when moved.");
             }
             return new(f, path ?? f.Path, moved ? "Quarantined" : verdict, string.Join("\n\n", detail),
                 suggested, Selection.Contains(f.Id), CanSelect(f),
-                f.Kind == "image" && !moved && !_errors.ContainsKey(f.Path), decision)
+                f.Kind == "image" && !moved && error is null, decision)
             {
+                PreviewPath = error is null ? path ?? f.Path : null,
                 IsKeeper = keeper && !suggested,
                 NeedsRotation = _rotations.Contains(f.Id) && Pending(f),
                 GroupLabel = groupLabel

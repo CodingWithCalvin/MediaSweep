@@ -52,7 +52,12 @@ public sealed class MediaPreview : Image
     {
         Reset();
         var path = FilePath;
-        if (!IsLoaded || string.IsNullOrWhiteSpace(path)) return;
+        if (!IsLoaded) return;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            SetValue(UnavailablePropertyKey, true);
+            return;
+        }
 
         using var request = new CancellationTokenSource();
         _pending = request;

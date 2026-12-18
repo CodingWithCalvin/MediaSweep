@@ -118,7 +118,8 @@ public static class ScanCommand
         cache.Prune(o.Roots, all.Select(m => m.Path).ToHashSet(StringComparer.OrdinalIgnoreCase), ct);
 
         var videoAnalyzer = o.IncludeVideos ? VideoAnalyzer.TryCreate(o.FfmpegPath) : null;
-        var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        // The desktop flushes only changed rows. Keep its recovery window short even on long scans.
+        var timer = new PeriodicTimer(TimeSpan.FromSeconds(analysisCache is null ? 30 : 10));
         var autosave = AutoSaveAsync(cache, timer);
         try
         {
@@ -128,7 +129,7 @@ public static class ScanCommand
                 Console.WriteLine("  ffmpeg not found: videos get exact-duplicate checks only. Install it with: winget install Gyan.FFmpeg");
             }
 
-            if (videoAnalyzer is not null) await AnalyzeVideosAsync(all, videoAnalyzer, Math.Max(1, o.Threads / 2), progress, analysisCache, ct);
+            if (videoAnalyzer is not null) await AnalyzeVideosAsync(all, videoAnalyzer, Math.Clamp(o.Threads / 2, 1, 2), progress, analysisCache, ct);
             await HashCandidatesAsync(all, o.Threads, progress, analysisCache, ct);
         }
         finally
@@ -146,7 +147,16 @@ public static class ScanCommand
         if (beforeReport is not null)
         {
             ct.ThrowIfCancellationRequested();
+            int previousErrors = results.Errors.Count;
             await beforeReport(results, ct);
+            // Re-reading a cached photo for rotation or AI can expose a new disk error.
+            // Do not recommend moving a copy when its proposed keeper is now unreadable.
+            if (results.Errors.Count > previousErrors)
+            {
+                results.Exact.RemoveAll(g => g.Items.Any(m => m.Error is not null));
+                results.SimilarPhotos.RemoveAll(g => g.Items.Any(m => m.Item.Error is not null));
+                results.Junk.RemoveAll(m => m.Error is not null);
+            }
         }
 
         ct.ThrowIfCancellationRequested();
@@ -179,8 +189,14 @@ public static class ScanCommand
         }
 
         using var bar = new ProgressBar("Analysing photos", todo.Count, progress);
-        await Parallel.ForEachAsync(todo, new ParallelOptions { MaxDegreeOfParallelism = threads, CancellationToken = ct }, (m, _) =>
+        // JPEGs decode at reduced size. Other codecs can hold multiple full-size pixel buffers
+        // through orientation and resizing, so limit those independently of the worker setting.
+        using var fullSize = new SemaphoreSlim(2);
+        var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(threads, 8), CancellationToken = ct };
+        await Parallel.ForEachAsync(todo, options, async (m, token) =>
         {
+            bool large = !ImageAnalyzer.IsJpeg(m.Path);
+            if (large) await fullSize.WaitAsync(token);
             try
             {
                 ImageAnalyzer.Analyze(m);
@@ -189,10 +205,13 @@ public static class ScanCommand
             {
                 m.Error = Short(e);
             }
+            finally
+            {
+                if (large) fullSize.Release();
+            }
 
             cache?.Record(m);
             bar.Tick();
-            return ValueTask.CompletedTask;
         });
     }
 
@@ -227,7 +246,9 @@ public static class ScanCommand
     private static async Task HashCandidatesAsync(List<MediaInfo> all, int threads, Action<ScanProgress>? progress,
         IAnalysisStorage? cache, CancellationToken ct)
     {
-        var sameSize = all.GroupBy(m => m.Size).Where(g => g.Count() > 1).SelectMany(g => g).ToList();
+        // Do not reopen an unreadable file for a second pass or suggest its sibling for removal.
+        var sameSize = all.Where(m => m.Error is null).GroupBy(m => m.Size)
+            .Where(g => g.Count() > 1).SelectMany(g => g).ToList();
         var needQuick = sameSize.Where(m => m.QuickHash is null).ToList();
         if (needQuick.Count > 0)
         {
@@ -289,13 +310,13 @@ public static class ScanCommand
         LinkLivePhotos(all);
         foreach (var m in all) m.Junk = JunkScorer.Score(m);
 
-        var exact = Grouper.ExactDuplicates(all);
+        var exact = Grouper.ExactDuplicates(all.Where(m => m.Error is null));
 
         // Each exact-duplicate set is represented by its keeper in the visual comparison, so the
         // "similar" view doesn't repeat what the "exact" view already shows.
         var redundant = exact.SelectMany(g => g.Items.Where(i => !ReferenceEquals(i, g.Keep))).ToHashSet(ReferenceEqualityComparer.Instance);
 
-        var photoCandidates = all.Where(m => m.Kind == MediaKind.Image && m.Analyzed && m.Quality is not null &&
+        var photoCandidates = all.Where(m => m.Kind == MediaKind.Image && m.Error is null && m.Analyzed && m.Quality is not null &&
                                              JunkScorer.UsableForMatching(m.Quality) && !redundant.Contains(m))
             .ToList();
         var similarPhotos = Grouper.SimilarImages(photoCandidates, o.Similarity, ct);
@@ -315,12 +336,12 @@ public static class ScanCommand
             }
         }
 
-        var videoCandidates = all.Where(m => m.Kind == MediaKind.Video && m.Analyzed && m.Frames is { Length: > 0 } f &&
+        var videoCandidates = all.Where(m => m.Kind == MediaKind.Video && m.Error is null && m.Analyzed && m.Frames is { Length: > 0 } f &&
                                              f.Count(JunkScorer.UsableForMatching) * 2 > f.Length && !redundant.Contains(m))
             .ToList();
         var similarVideos = Grouper.SimilarVideos(videoCandidates, o.Similarity, ct);
 
-        var junk = all.Where(m => m.Junk is { Score: >= 0.35 })
+        var junk = all.Where(m => m.Error is null && m.Junk is { Score: >= 0.35 })
             .OrderByDescending(m => m.Junk!.Score)
             .ToList();
 
