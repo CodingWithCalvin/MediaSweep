@@ -21,7 +21,9 @@ To run from this checkout on Windows with the .NET 10 SDK, use `dotnet run --pro
 
 ### Review and edit photos
 
-Select a photo in **Results → AI flags** to read **Why flagged**. The model must identify an obstruction, accidental framing or incorrect orientation and explain what it sees. MediaSweep checks that the explanation describes the selected problem. A scene caption alone leaves the photo unflagged. Check the preview before following a suggested rotation.
+Select a photo in **Results → AI flags** to read **Why flagged**. Dogs, other pets and people can be the subject even when they fill the frame or hide the background. An obstruction flag needs evidence of something covering the camera, such as a finger over the lens. A scene caption alone leaves the photo unflagged.
+
+AI review checks orientation separately on each photo, after applying the file's orientation metadata. The model reports which edge should be the top using a reference such as standing people, rooftops, trees, the sky and ground, or text. MediaSweep uses that direction to suggest a 90° or 180° rotation. It skips the suggestion if the model cannot identify a reference or direction. Check the preview before rotating in **Edit photo**.
 
 Opening a saved scan applies the same check to old AI flags. The original report and your selections stay intact. To get fresh explanations, choose **Scan again** with **AI review** enabled. The first run with the new review instructions rechecks photos even if the previous model answers were cached.
 

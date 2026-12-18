@@ -149,6 +149,20 @@ internal static class WorkflowTests
         Check(unreadable == 0 && history.Count == 6 && history.Single(r => r.Id == cancelled.Id).Status == "Cancelled" &&
               !File.Exists(Path.Combine(store.Folder(cancelled), "report.html")),
             "Preserve cancelled history separately from completed reports.");
+
+        var orientationStore = new ScanStore(Path.Combine(work, "orientation-history"));
+        using var orientationVision = new LocalVision(new PhotoHandler(orientation: true));
+        var orientation = NewRun(true);
+        await orientationStore.ScanAsync(orientation, orientationVision, _ => { }, CancellationToken.None);
+        Check(orientation.Ready && orientation.Warning is null, string.Join(Environment.NewLine, orientation.Activity));
+        var reopened = new ScanStore(orientationStore.Root).Open(orientation);
+        var copies = reopened.Rows(Category.Exact, "", 50);
+        Check(copies.Count == 2 && copies.All(r => r.File.Review is { Flagged: false }),
+            "A dog blocking the view is not evidence of a covered lens.");
+        var rotated = reopened.Rows(Category.Model, "", 50).Single();
+        Check(rotated.File.Path == portrait && rotated.FlagReason is { } explanation &&
+              explanation.Contains("buildings", StringComparison.OrdinalIgnoreCase) && explanation.Contains("90° clockwise"),
+            "Reopen the correction inferred from left-facing building tops even without a model explanation.");
     }
 
     private static void CheckModelResults(Review review, string folder)
@@ -186,7 +200,7 @@ internal static class WorkflowTests
         if (!ok) throw new InvalidOperationException(message);
     }
 
-    private sealed class PhotoHandler : HttpMessageHandler
+    private sealed class PhotoHandler(bool orientation = false) : HttpMessageHandler
     {
         public int Requests, Chats;
         public bool Installed = true;
@@ -206,7 +220,14 @@ internal static class WorkflowTests
                     Chats++;
                     var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
                     using var image = new MagickImage(body.GetProperty("messages")[0].GetProperty("images")[0].GetBytesFromBase64());
-                    var content = JsonSerializer.Serialize(new { issue = "obstruction", reason = image.Height > image.Width ? Reason : Caption });
+                    var portrait = image.Height > image.Width;
+                    var answer = (orientation, portrait) switch
+                    {
+                        (true, true) => new { cue = "buildings", up = "left", issue = "none", reason = "" },
+                        (true, false) => new { cue = "none", up = "unknown", issue = "obstruction", reason = "A dog is blocking the view." },
+                        _ => new { cue = "none", up = "unknown", issue = "obstruction", reason = portrait ? Reason : Caption }
+                    };
+                    var content = JsonSerializer.Serialize(answer);
                     return Json(new { done = true, done_reason = "stop", message = new { content } });
                 }
                 default:

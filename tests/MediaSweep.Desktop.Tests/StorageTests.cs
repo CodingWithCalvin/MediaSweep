@@ -20,12 +20,13 @@ internal static class StorageTests
             "image", 120, 640, 480, "2026-01-01 10:00", 0, null, 0, [], null, false, 639028224000000001L, null);
         const string caption = "a decorated christmas tree with balls and lights";
         var captioned = Photo(0, "Summer.jpg") with { Review = new PhotoReview("local", true, caption) };
+        var pet = Photo(1, "Summer - Copy.jpg") with { Review = new PhotoReview("local", true, "A dog is blocking the view.") };
         var flagged = Photo(2, "Winter.jpg") with
         {
             Junk = .92, Reasons = ["Low contrast"], Review = new PhotoReview("local", true, "Mostly white.")
         };
         var report = new ReportDto("2026-01-01 10:00:00", [library], new(6, 4, 8, 50), new(3, 0, 360, 120, 0, false),
-            [captioned, Photo(1, "Summer - Copy.jpg"), flagged],
+            [captioned, pet, flagged],
             [new(0, [new(0, null, null), new(1, null, null)], 120)], [], [], [2], []);
 
         // Build the old on-disk layout independently of the production storage implementation.
@@ -106,7 +107,11 @@ internal static class StorageTests
         Check(genuine.File.Id == flagged.Id && genuine.FlagReason == "Mostly white." && genuine.CanCorrect &&
               JsonSerializer.Serialize(reopened.Data) == JsonSerializer.Serialize(report),
             "Reopen genuine flags with their reasons and preserve the raw report, including the old caption.");
-        Check(reopened.Selection.Count == 0 && again.Open(history[1]).Selection.SetEquals([1]) &&
+        var picked = again.Open(history[1]);
+        Check(picked.Selection.SetEquals([pet.Id]) && picked.Data.Files[pet.Id].Review == pet.Review &&
+              picked.Rows(Category.Model, "", 50).All(row => row.File.Id != pet.Id),
+            "Keep the dog photo's saved selection and original finding while excluding it from active AI flags.");
+        Check(reopened.Selection.Count == 0 &&
               reopened.ModelFlags.Single().Review == flagged.Review && reopened.JunkFiles(50).Single().Id == flagged.Id,
             "A restart must not replay stale JSON over updated selections and corrections.");
         Check(legacy.All(entry => File.ReadAllBytes(entry.Key).SequenceEqual(Encoding.UTF8.GetBytes(entry.Value))),

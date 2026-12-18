@@ -43,7 +43,7 @@ internal sealed class Review
         Moves = moves;
         Decisions = decisions;
         _byPath = data.Files.ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
-        // Keep original findings and manual picks intact. Filter old captions once per opened scan.
+        // Keep original findings and manual picks intact. Filter unsupported reasons once per opened scan.
         _unsupportedFlags = data.Files.Where(f => f.Review is { Flagged: true } review &&
             !VisionFinding.HasEvidence(review.Reason)).Select(f => f.Id).ToHashSet();
         _errors = data.Errors.ToDictionary(e => e.Path, e => e.Error, StringComparer.OrdinalIgnoreCase);
