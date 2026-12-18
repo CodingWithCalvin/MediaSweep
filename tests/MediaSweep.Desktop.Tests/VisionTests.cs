@@ -10,6 +10,7 @@ internal static class VisionTests
 {
     public static async Task RunAsync()
     {
+        CheckEvidence();
         await TestLlamaAsync();
         var ollama = new FakeOllama();
         using var vision = new LocalVision(ollama);
@@ -32,16 +33,53 @@ internal static class VisionTests
 
         ollama.CloudAlias = false;
         const string sideways = "The rooftops and treetops point left. Rotate 90° clockwise.";
-        ollama.Answer = JsonSerializer.Serialize(new { flagged = true, reason = sideways });
+        ollama.Answer = JsonSerializer.Serialize(new { issue = "orientation", reason = sideways });
         Check(await vision.InspectAsync(model, image, ct) == new VisionFinding(true, sideways),
             "Preserve the model's visual evidence and suggested direction.");
         ollama.Answer = """{"reason":"Missing the decision."}""";
         await ExpectAsync<JsonException>(() => vision.InspectAsync(model, image, ct));
-        ollama.Answer = """{"flagged":true,"reason":""}""";
+        ollama.Answer = """{"issue":"obstruction","reason":""}""";
         await ExpectAsync<InvalidDataException>(() => vision.InspectAsync(model, image, ct));
         using var cancel = new CancellationTokenSource();
         ollama.CancelOnChat = cancel;
         await ExpectAsync<OperationCanceledException>(() => vision.InspectAsync(model, image, cancel.Token));
+    }
+
+    private static void CheckEvidence()
+    {
+        static VisionFinding Parse(string issue, string reason) =>
+            VisionFinding.Parse(JsonSerializer.Serialize(new { issue, reason }));
+
+        string[] captions =
+        [
+            "a decorated christmas tree with balls and lights",
+            "A photo of a snow-covered tree on the left.",
+            "A person holding a camera and a lens.",
+            "A decorated ceiling with a chandelier.",
+            "A person looking sideways at the camera.",
+            "The image has no visible obstruction.",
+            "The lens isn't blocked by the hand.",
+            "The scene is not upside down.",
+            "Rotate 90° clockwise.",
+            "There may be a problem."
+        ];
+        foreach (var caption in captions)
+        {
+            Check(!VisionFinding.HasEvidence(caption), $"Unsupported historical flag: {caption}");
+            foreach (var issue in new[] { "obstruction", "accidental_framing", "orientation" })
+            {
+                var finding = Parse(issue, caption);
+                Check(!finding.Flagged && finding.Reason != caption, $"Unsupported {issue} flag: {caption}");
+            }
+        }
+        const string obstruction = "A thumb covers the left side of the lens.";
+        Check(Parse("obstruction", obstruction).Flagged && !Parse("none", obstruction).Flagged &&
+              !Parse("orientation", obstruction).Flagged && !Parse("unknown", obstruction).Flagged,
+            "Require a supported issue that matches the explanation.");
+        Check(Parse("accidental_framing", "The ceiling fills the frame with no visible subject.").Flagged &&
+              Parse("accidental_framing", "The camera shows the inside of a pocket.").Flagged &&
+              Parse("orientation", "The scene is sideways. Rotate 90° clockwise.").Flagged,
+            "Keep specific framing and orientation findings.");
     }
 
     private static async Task TestLlamaAsync()
@@ -65,9 +103,11 @@ internal static class VisionTests
         var server = new FakeLlama();
         await using var session = await ManagedVision.StartAsync(existing, progress, ct, server);
         var review = await session.InspectAsync([1, 2, 3], ct);
-        Check(server.CheckedHealth && review == new VisionFinding(false, "Intentional close-up."), "Local vision review failed.");
+        Check(server.CheckedHealth && !review.Flagged, "Local vision review failed.");
+        server.Answer = """{"issue":"orientation","reason":"An evergreen tree with lights."}""";
+        Check(!(await session.InspectAsync([1, 2, 3], ct)).Flagged, "A llama.cpp caption became a flag.");
         const string inverted = "The people stand with their feet above their heads. Rotate 180°.";
-        server.Answer = JsonSerializer.Serialize(new { flagged = true, reason = inverted });
+        server.Answer = JsonSerializer.Serialize(new { issue = "orientation", reason = inverted });
         Check(await session.InspectAsync([1, 2, 3], ct) == new VisionFinding(true, inverted),
             "Keep an upside-down finding actionable without changing the result format.");
         server.Finish = "length";
@@ -79,20 +119,21 @@ internal static class VisionTests
 
     private static void CheckReviewRequest(string? prompt, JsonElement schema)
     {
-        Check(prompt is VisionFinding.Prompt && prompt.Contains("sideways") && prompt.Contains("upside-down"),
-            "Both backends must ask about the displayed scene's orientation.");
+        Check(prompt is VisionFinding.Prompt && prompt.Contains("sideways") && prompt.Contains("upside-down") &&
+              prompt.Contains("caption"), "Both backends must request evidence and reject captions.");
         var fields = schema.GetProperty("properties");
         Check(schema.GetProperty("type").GetString() == "object" &&
-              fields.GetProperty("flagged").GetProperty("type").GetString() == "boolean" &&
+              fields.GetProperty("issue").GetProperty("enum").EnumerateArray().Select(e => e.GetString())
+                  .SequenceEqual(["none", "obstruction", "accidental_framing", "orientation"]) &&
               fields.GetProperty("reason").GetProperty("description").GetString()?.Contains("rotation") == true,
-            "Request rotation guidance in the existing reason field.");
+            "Require an explicit issue and request rotation guidance in the reason field.");
     }
 
     private sealed class FakeLlama : HttpMessageHandler
     {
         public bool CheckedHealth, Vision = true;
         public string Finish = "stop";
-        public string Answer = """{"flagged":false,"reason":"Intentional close-up."}""";
+        public string Answer = """{"issue":"none","reason":"Intentional close-up."}""";
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -140,7 +181,7 @@ internal static class VisionTests
         public int Pulls, Chats;
         public bool ProgressSeen, CloudAlias;
         public CancellationTokenSource? CancelOnChat;
-        public string Answer = """{"flagged":true,"reason":"Finger blocking the lens."}""";
+        public string Answer = """{"issue":"obstruction","reason":"Finger blocking the lens."}""";
 
         public void Report(string value) => ProgressSeen |= value.Contains("MB");
 

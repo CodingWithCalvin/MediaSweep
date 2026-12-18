@@ -33,6 +33,7 @@ internal sealed class Review
     public HashSet<int> Selection { get; }
     public Dictionary<int, FileDecision> Decisions { get; }
     private readonly Dictionary<string, FileDto> _byPath;
+    private readonly HashSet<int> _unsupportedFlags;
     private readonly Dictionary<string, string> _moved;
     private readonly Dictionary<string, string> _errors;
 
@@ -42,6 +43,9 @@ internal sealed class Review
         Moves = moves;
         Decisions = decisions;
         _byPath = data.Files.ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
+        // Keep original findings and manual picks intact. Filter old captions once per opened scan.
+        _unsupportedFlags = data.Files.Where(f => f.Review is { Flagged: true } review &&
+            !VisionFinding.HasEvidence(review.Reason)).Select(f => f.Id).ToHashSet();
         _errors = data.Errors.ToDictionary(e => e.Path, e => e.Error, StringComparer.OrdinalIgnoreCase);
         _moved = new(StringComparer.OrdinalIgnoreCase);
         foreach (var e in moves.SelectMany(b => b.Entries).Where(e => !e.Restored))
@@ -64,7 +68,8 @@ internal sealed class Review
     public IEnumerable<FileDto> JunkFiles(int minScore) => Data.Junk.Select(id => Data.Files[id])
         .Where(f => !Resolved(f.Id) && f.Junk >= minScore / 100d);
 
-    public IEnumerable<FileDto> ModelFlags => Data.Files.Where(f => f.Review?.Flagged == true && !Resolved(f.Id));
+    public IEnumerable<FileDto> ModelFlags => Data.Files.Where(f =>
+        f.Review?.Flagged == true && !_unsupportedFlags.Contains(f.Id) && !Resolved(f.Id));
 
     public IEnumerable<int> WithState(ReviewState state) =>
         Decisions.Where(pair => pair.Value.State == state).Select(pair => pair.Key);
@@ -89,6 +94,7 @@ internal sealed class Review
 
         ResultRow Row(FileDto f, string verdict, bool suggested = false)
         {
+            if (_unsupportedFlags.Contains(f.Id)) f = f with { Review = null };
             var moved = _moved.TryGetValue(f.Path, out var path);
             var decision = Decisions.GetValueOrDefault(f.Id);
             var detail = new List<string>();

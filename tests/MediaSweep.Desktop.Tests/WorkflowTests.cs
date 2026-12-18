@@ -10,6 +10,7 @@ namespace MediaSweep.Desktop.Tests;
 internal static class WorkflowTests
 {
     private const string Reason = "Lens covered by a finger.";
+    private const string Caption = "a decorated christmas tree with balls and lights";
 
     public static async Task RunAsync(string work)
     {
@@ -44,15 +45,13 @@ internal static class WorkflowTests
         Check(progress.Any(p => p.Total == 3 && p.Completed == 3) && ollama.Chats == 2,
             "Review all decodable photos, reusing the model result for identical images.");
         var folder = store.Folder(run);
-        Check(File.ReadAllText(Path.Combine(folder, "report.html")).Contains(Reason) &&
-              File.ReadAllText(Path.Combine(folder, "analysis.csv")).Contains(Reason),
-            "Both standalone reports must include the local review.");
 
         store = new ScanStore(store.Root);
         var saved = store.History(out var unreadable).Single();
         Check(unreadable == 0 && saved.Id == run.Id && saved.Ready && saved.Activity.Count > 0,
             "The scan and its activity must survive a restart.");
         var review = store.Open(saved);
+        CheckModelResults(review, folder);
         Check(!Directory.EnumerateFiles(store.Root, "*.json", SearchOption.AllDirectories).Any() &&
               store.Database.LoadAnalysis().Read([library], default).Single(m => m.Path == original).FullHash is not null,
             "Use SQLite for scan state and the incremental hash cache.");
@@ -129,9 +128,10 @@ internal static class WorkflowTests
             "Skipping AI should finish the report and keep completed findings.");
         var again = NewRun(true);
         await store.ScanAsync(again, vision, _ => { }, CancellationToken.None);
-        Check(again.Ready && store.Open(again).Data.Files.Count(f => f.Review is not null) == 3 && ollama.Chats == 2 &&
+        Check(again.Ready && ollama.Chats == 2 &&
               store.Open(standard).Data.Files.All(f => f.Review is null),
             "Re-enable AI on another run, reusing the model cache and preserving the original report.");
+        CheckModelResults(store.Open(again), store.Folder(again));
         File.SetLastWriteTimeUtc(copy, File.GetLastWriteTimeUtc(copy).AddMinutes(-1));
         ollama.Installed = false;
         var unavailable = NewRun(true);
@@ -149,6 +149,23 @@ internal static class WorkflowTests
         Check(unreadable == 0 && history.Count == 6 && history.Single(r => r.Id == cancelled.Id).Status == "Cancelled" &&
               !File.Exists(Path.Combine(store.Folder(cancelled), "report.html")),
             "Preserve cancelled history separately from completed reports.");
+    }
+
+    private static void CheckModelResults(Review review, string folder)
+    {
+        var copies = review.Rows(Category.Exact, "", 50);
+        Check(copies.Count == 2 && copies.All(row => row.File.Review is { Flagged: false } &&
+              row.FlagReason is null && !row.Detail.Contains(Caption, StringComparison.OrdinalIgnoreCase)),
+            "A caption alone must not appear as a flag or in the file details, even on a cache hit.");
+        Check(review.Data.Files.Count(f => f.Review is not null) == 3 &&
+              review.Rows(Category.Model, "", 50).Single().FlagReason == Reason,
+            "Keep the supported obstruction finding.");
+        foreach (var file in new[] { "report.html", "analysis.csv" })
+        {
+            var text = File.ReadAllText(Path.Combine(folder, file));
+            Check(text.Contains(Reason) && !text.Contains(Caption, StringComparison.OrdinalIgnoreCase),
+                $"{file} must include the supported finding and omit the caption.");
+        }
     }
 
     private static void CheckLinkedClip(ReportWriter.ReportDto data, ReportWriter.FileDto original)
@@ -189,8 +206,7 @@ internal static class WorkflowTests
                     Chats++;
                     var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
                     using var image = new MagickImage(body.GetProperty("messages")[0].GetProperty("images")[0].GetBytesFromBase64());
-                    var flagged = image.Height > image.Width;
-                    var content = JsonSerializer.Serialize(new { flagged, reason = flagged ? Reason : "Intentional photo." });
+                    var content = JsonSerializer.Serialize(new { issue = "obstruction", reason = image.Height > image.Width ? Reason : Caption });
                     return Json(new { done = true, done_reason = "stop", message = new { content } });
                 }
                 default:

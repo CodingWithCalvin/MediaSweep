@@ -21,7 +21,9 @@ To run from this checkout on Windows with the .NET 10 SDK, use `dotnet run --pro
 
 ### Review and edit photos
 
-Select a photo in **Results → AI flags** to read **Why flagged**. The explanation comes from the model used for that scan. New AI reviews ask for visible evidence and a suggested rotation when a photo looks clearly sideways or upside down. Check the preview before acting. Older scans keep the model's original response.
+Select a photo in **Results → AI flags** to read **Why flagged**. The model must identify an obstruction, accidental framing or incorrect orientation and explain what it sees. MediaSweep checks that the explanation describes the selected problem. A scene caption alone leaves the photo unflagged. Check the preview before following a suggested rotation.
+
+Opening a saved scan applies the same check to old AI flags. The original report and your selections stay intact. To get fresh explanations, choose **Scan again** with **AI review** enabled. The first run with the new review instructions rechecks photos even if the previous model answers were cached.
 
 Choose **Edit photo** to rotate in 90° steps, drag a crop, or adjust brightness, contrast and saturation. Drag inside the crop frame to move it. Switch between **Original** and **Edited** to compare, or use **Reset all** to start over.
 

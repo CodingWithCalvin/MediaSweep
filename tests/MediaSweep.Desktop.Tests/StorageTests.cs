@@ -18,12 +18,14 @@ internal static class StorageTests
         };
         FileDto Photo(int id, string name) => new(id, Path.Combine(library, name), name, library, null,
             "image", 120, 640, 480, "2026-01-01 10:00", 0, null, 0, [], null, false, 639028224000000001L, null);
+        const string caption = "a decorated christmas tree with balls and lights";
+        var captioned = Photo(0, "Summer.jpg") with { Review = new PhotoReview("local", true, caption) };
         var flagged = Photo(2, "Winter.jpg") with
         {
             Junk = .92, Reasons = ["Low contrast"], Review = new PhotoReview("local", true, "Mostly white.")
         };
         var report = new ReportDto("2026-01-01 10:00:00", [library], new(6, 4, 8, 50), new(3, 0, 360, 120, 0, false),
-            [Photo(0, "Summer.jpg"), Photo(1, "Summer - Copy.jpg"), flagged],
+            [captioned, Photo(1, "Summer - Copy.jpg"), flagged],
             [new(0, [new(0, null, null), new(1, null, null)], 120)], [], [], [2], []);
 
         // Build the old on-disk layout independently of the production storage implementation.
@@ -75,6 +77,16 @@ internal static class StorageTests
         var review = store.Open(runs[0]);
         Check(review.Selection.SetEquals([0]) && store.Open(runs[1]).Selection.Count == 0 &&
               store.Open(runs[2]).Selection.SetEquals([1]), "Distinguish saved picks, cleared picks and defaults.");
+        foreach (var category in new[] { Category.Exact, Category.All })
+        {
+            var row = review.Rows(category, "", 50).Single(r => r.File.Id == captioned.Id);
+            Check(row.Selected && row.CanSelect && !row.CanCorrect && row.FlagReason is null &&
+                  row.File.Review?.Flagged != true && !row.Detail.Contains(caption, StringComparison.OrdinalIgnoreCase) &&
+                  !row.Verdict.Contains(caption, StringComparison.OrdinalIgnoreCase),
+                $"Hide the historical caption in {category} and preserve the manual pick without offering an AI correction.");
+        }
+        Check(review.Rows(Category.Model, "", 50).Count == 0 && review.Data.Files[captioned.Id].Review == captioned.Review,
+            "A stored scene caption is not an active AI flag. Keep the original finding in the report.");
         Check(review.WithState(ReviewState.NotJunk).SequenceEqual([2]) && !review.ModelFlags.Any() && !review.JunkFiles(50).Any() &&
               JsonSerializer.Serialize(review.Data) == JsonSerializer.Serialize(report),
             "Apply the file-version correction without changing the original report.");
@@ -90,6 +102,10 @@ internal static class StorageTests
         Check(history.Count == 3 && history[0].Options.Similarity == 6 && again.LoadPreferences().Similarity == 14,
             "Restart must preserve new preferences and each scan's original settings.");
         var reopened = again.Open(history[0]);
+        var genuine = reopened.Rows(Category.Model, "", 50).Single();
+        Check(genuine.File.Id == flagged.Id && genuine.FlagReason == "Mostly white." && genuine.CanCorrect &&
+              JsonSerializer.Serialize(reopened.Data) == JsonSerializer.Serialize(report),
+            "Reopen genuine flags with their reasons and preserve the raw report, including the old caption.");
         Check(reopened.Selection.Count == 0 && again.Open(history[1]).Selection.SetEquals([1]) &&
               reopened.ModelFlags.Single().Review == flagged.Review && reopened.JunkFiles(50).Single().Id == flagged.Id,
             "A restart must not replay stale JSON over updated selections and corrections.");
