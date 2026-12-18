@@ -15,6 +15,7 @@ internal static class Program
             MoveTests.Run(Folder("moves"));
             VisionTests.RunAsync().GetAwaiter().GetResult();
             DownloadTests.RunAsync(Folder("downloads")).GetAwaiter().GetResult();
+            StorageTests.RunAsync(Folder("storage")).GetAwaiter().GetResult();
             WorkflowTests.RunAsync(Folder("workflow")).GetAwaiter().GetResult();
             if (args.Length == 2 && args[0] == "--screenshots") WindowTests.Run(Folder("ui"), args[1]);
             if (args.Length == 2 && args[0] is "--live-model" or "--offline-model")

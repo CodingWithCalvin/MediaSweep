@@ -67,12 +67,12 @@ public static class ScanCommand
 
     /// <summary>Scans and writes the standalone report and CSV without launching a browser.</summary>
     public static async Task<ScanResults> ScanAsync(ScanOptions o, Action<ScanProgress> progress, CancellationToken ct,
-        Func<ScanResults, CancellationToken, Task>? beforeReport = null)
-        => (await ScanCoreAsync(o, progress, ct, beforeReport)).Results;
+        Func<ScanResults, CancellationToken, Task>? beforeReport = null, IAnalysisStorage? analysisCache = null)
+        => (await ScanCoreAsync(o, progress, ct, beforeReport, analysisCache)).Results;
 
     private static async Task<(ScanResults Results, string ReportPath)> ScanCoreAsync(
         ScanOptions o, Action<ScanProgress>? progress, CancellationToken ct,
-        Func<ScanResults, CancellationToken, Task>? beforeReport = null)
+        Func<ScanResults, CancellationToken, Task>? beforeReport = null, IAnalysisStorage? analysisCache = null)
     {
         ct.ThrowIfCancellationRequested();
         foreach (var r in o.Roots)
@@ -108,27 +108,32 @@ public static class ScanCommand
 
         ct.ThrowIfCancellationRequested();
         progress?.Invoke(new("Loading cache", 0, null));
-        var cache = AnalysisCache.Load(o.CachePath);
-        var all = scan.Files.Select(cache.GetOrCreate).ToList();
-        cache.Prune(o.Roots, all.Select(m => m.Path).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        var cache = AnalysisCache.Load(o.CachePath, analysisCache, o.Roots, ct);
+        var all = new List<MediaInfo>(scan.Files.Count);
+        foreach (var file in scan.Files)
+        {
+            ct.ThrowIfCancellationRequested();
+            all.Add(cache.GetOrCreate(file));
+        }
+        cache.Prune(o.Roots, all.Select(m => m.Path).ToHashSet(StringComparer.OrdinalIgnoreCase), ct);
 
         var videoAnalyzer = o.IncludeVideos ? VideoAnalyzer.TryCreate(o.FfmpegPath) : null;
         var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
         var autosave = AutoSaveAsync(cache, timer);
         try
         {
-            await AnalyzeImagesAsync(all, o.Threads, progress, ct);
+            await AnalyzeImagesAsync(all, o.Threads, progress, analysisCache, ct);
             if (console && o.IncludeVideos && vidCount > 0 && videoAnalyzer is null)
             {
                 Console.WriteLine("  ffmpeg not found: videos get exact-duplicate checks only. Install it with: winget install Gyan.FFmpeg");
             }
 
-            if (videoAnalyzer is not null) await AnalyzeVideosAsync(all, videoAnalyzer, Math.Max(1, o.Threads / 2), progress, ct);
-            await HashCandidatesAsync(all, o.Threads, progress, ct);
+            if (videoAnalyzer is not null) await AnalyzeVideosAsync(all, videoAnalyzer, Math.Max(1, o.Threads / 2), progress, analysisCache, ct);
+            await HashCandidatesAsync(all, o.Threads, progress, analysisCache, ct);
         }
         finally
         {
-            // A slow periodic save must finish before the final save uses the same temporary file.
+            // Drain any periodic save before flushing completed work, including on cancellation.
             timer.Dispose();
             await autosave;
             progress?.Invoke(new("Saving analysis", 0, null));
@@ -156,11 +161,15 @@ public static class ScanCommand
         while (await timer.WaitForNextTickAsync())
         {
             try { cache.Save(); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Retry at the final save. */ }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Data.Common.DbException)
+            {
+                // Retry at the final save.
+            }
         }
     }
 
-    private static async Task AnalyzeImagesAsync(List<MediaInfo> all, int threads, Action<ScanProgress>? progress, CancellationToken ct)
+    private static async Task AnalyzeImagesAsync(List<MediaInfo> all, int threads, Action<ScanProgress>? progress,
+        IAnalysisStorage? cache, CancellationToken ct)
     {
         var todo = all.Where(m => m.Kind == MediaKind.Image && !m.Analyzed && m.Error is null).ToList();
         if (todo.Count == 0)
@@ -181,12 +190,14 @@ public static class ScanCommand
                 m.Error = Short(e);
             }
 
+            cache?.Record(m);
             bar.Tick();
             return ValueTask.CompletedTask;
         });
     }
 
-    private static async Task AnalyzeVideosAsync(List<MediaInfo> all, VideoAnalyzer analyzer, int threads, Action<ScanProgress>? progress, CancellationToken ct)
+    private static async Task AnalyzeVideosAsync(List<MediaInfo> all, VideoAnalyzer analyzer, int threads,
+        Action<ScanProgress>? progress, IAnalysisStorage? cache, CancellationToken ct)
     {
         var todo = all.Where(m => m.Kind == MediaKind.Video && !m.Analyzed && m.Error is null).ToList();
         if (todo.Count == 0)
@@ -207,12 +218,14 @@ public static class ScanCommand
                 m.Error = Short(e);
             }
 
+            cache?.Record(m);
             bar.Tick();
         });
     }
 
     /// <summary>Only files that share a size with another file can be byte-identical, so only those get hashed.</summary>
-    private static async Task HashCandidatesAsync(List<MediaInfo> all, int threads, Action<ScanProgress>? progress, CancellationToken ct)
+    private static async Task HashCandidatesAsync(List<MediaInfo> all, int threads, Action<ScanProgress>? progress,
+        IAnalysisStorage? cache, CancellationToken ct)
     {
         var sameSize = all.GroupBy(m => m.Size).Where(g => g.Count() > 1).SelectMany(g => g).ToList();
         var needQuick = sameSize.Where(m => m.QuickHash is null).ToList();
@@ -235,6 +248,7 @@ public static class ScanCommand
                     m.Error ??= Short(e);
                 }
 
+                cache?.Record(m);
                 bar.Tick();
                 return ValueTask.CompletedTask;
             });
@@ -264,6 +278,7 @@ public static class ScanCommand
                     m.Error ??= Short(e);
                 }
 
+                cache?.Record(m);
                 bar.Tick();
             });
         }

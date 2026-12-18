@@ -14,7 +14,7 @@ public partial class MainWindow
         Workers.Text = _preferences.Threads.ToString();
         Similarity.Text = _preferences.Similarity.ToString();
         Exclusions.Text = string.Join(Environment.NewLine, _preferences.Excludes);
-        DataLocation.Text = "Reports and history   ·   " + _store.Root;
+        DataLocation.Text = $"Local database   ·   {_store.Database.DatabasePath}\nReports   ·   {Path.Combine(_store.Root, "runs")}";
         ManagedPanel.LoadOptions(_preferences.Managed);
         EngineChoice.SelectedIndex = _preferences.UseLlama || _preferences.Model is null ? 1 : 0;
         Models.ItemsSource = _preferences.Model is null ? Array.Empty<string>() : new[] { _preferences.Model };
@@ -48,7 +48,7 @@ public partial class MainWindow
                 Managed = EngineChoice.SelectedIndex == 1 ? ManagedPanel.ReadOptions() : _preferences.Managed,
                 Model = Models.SelectedItem as string
             };
-            ScanStore.Write(_store.SettingsFile, next);
+            _store.SavePreferences(next);
             _preferences = next;
             UpdateEngine();
             Back(sender, e);

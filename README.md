@@ -18,7 +18,17 @@ To run from this checkout on Windows with the .NET 10 SDK, use `dotnet run --pro
 4. In **Move preview**, check the full list, including linked Live Photo clips. Choose a dedicated new, empty, or existing MediaSweep quarantine folder. Confirm **Move to quarantine** to move files. The app checks sizes and modification times, skips changed or missing files, and shows individual failures. It does not overwrite occupied paths.
 5. To restore files, reopen that scan, go to **Move preview**, choose the move by date and select **Undo move**. If the original location is occupied, the file stays in quarantine. Resolve the conflict and retry. Each move also writes a CLI-compatible manifest.
 
-**Open report** opens the original HTML snapshot. **Report folder** also contains `analysis.csv`. The desktop app stores settings, caches, paths, review notes, reports, selections, and move history under `%LOCALAPPDATA%\MediaSweep`. Keep that folder private. Thumbnails stay in memory. Desktop previews follow moves recorded in the same scan. Standalone HTML uses original paths and has its own selection.
+**Correct a junk finding.** In **Results**, select a file under **Likely junk** or **AI flags** and choose **Not junk** below the preview. This clears both flags and excludes the file from pending moves, including duplicate suggestions. The desktop app remembers the decision across scans for the same path, size, and modification time. To reverse it, choose the **Not junk** filter, select the file, and click **Undo not junk**. Undo restores the original findings and leaves the move box unchecked.
+
+**Open report** opens the original HTML snapshot. **Report folder** also contains `analysis.csv`. Both preserve the original scan findings. Desktop previews follow moves recorded in the same scan. Standalone HTML uses original paths and has its own selection.
+
+### Local storage
+
+The Windows app stores settings, scan history, file analysis, AI findings, **Not junk** decisions, selections, and move and undo history in `%LOCALAPPDATA%\MediaSweep\mediasweep.db`. SQLite runs inside the app. You can see the database location in **Settings**.
+
+On first launch, MediaSweep imports the previous JSON files into SQLite. It leaves those files in place for recovery. Later launches use the database. The first launch may take longer for large libraries.
+
+HTML and CSV reports remain in the `runs` folder. Quarantine manifests stay alongside the moved files for CLI use. Photos, videos, and model downloads stay on disk, and thumbnails stay in memory. Close the app before backing up the MediaSweep folder. Keep it private because it contains paths and review notes.
 
 ### Optional local photo review
 

@@ -117,12 +117,12 @@ public partial class MainWindow
     {
         if (_review is null || _run is null || _busy) return;
         var batch = CurrentBatch;
-        var folder = _store.Folder(_run);
+        var run = _run;
         try
         {
             if (batch is null)
             {
-                if (_plan is null) return;
+                if (_plan is not { } preview) return;
                 var files = _review.SelectedFiles();
                 var dest = CheckedDestination();
                 int sets = _review.EntireSets(files);
@@ -130,9 +130,9 @@ public partial class MainWindow
                 if (!Confirm($"Move {FileCount(files.Count)} to quarantine?\n\n{dest}{warning}\n\nYou can undo this move from this scan.")) return;
                 SetBusy(true);
                 StatusText.Text = "Moving files to quarantine…";
-                batch = await Task.Run(() => MoveService.Move(files, dest, folder, _plan));
+                batch = await Task.Run(() => _store.Move(run, files, dest, preview));
                 _preferences = _preferences with { Destination = dest };
-                try { ScanStore.Write(_store.SettingsFile, _preferences); }
+                try { _store.SavePreferences(_preferences); }
                 catch (Exception ex) { Alert("Could not save the destination preference.\n" + ex.Message); }
             }
             else
@@ -140,10 +140,11 @@ public partial class MainWindow
                 if (!Confirm($"Restore {FileCount(batch.Entries.Count(m => !m.Restored))}?\n\nOccupied paths will be skipped.")) return;
                 SetBusy(true);
                 StatusText.Text = "Restoring files…";
-                batch = await Task.Run(() => MoveService.Undo(folder, batch.Id));
+                batch = await Task.Run(() => _store.Undo(run, batch.Id));
             }
             // Only the journal determines which files moved, including after a partial failure.
-            var refreshed = new Review(_review.Data, MoveService.History(folder), _review.Selection.ToArray());
+            var moves = await Task.Run(() => _store.Moves(run));
+            var refreshed = new Review(_review.Data, moves, _review.Selection.ToArray(), _review.NotJunk);
             SetReview(refreshed);
             SaveSelection();
             SetBusy(false);

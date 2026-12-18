@@ -6,16 +6,15 @@ public sealed record MoveFile(string Path, long Size, long MTimeTicks);
 public sealed record MoveEntry(string From, string To, long Size, long MTimeTicks, bool Restored = false);
 public sealed record MoveBatch(string Id, DateTimeOffset Created, string Destination, string Manifest,
     List<MoveEntry> Entries, List<string> Errors);
+public sealed record MoveJournal(MoveBatch Batch, bool Moving = false, bool Restoring = false);
 
 /// <summary>Only accepts files from a saved scan. Undo uses the private journal, never the exported manifest.</summary>
 public static class MoveService
 {
-    private sealed record Journal(MoveBatch Batch, bool Moving = false, bool Restoring = false);
-
     public static List<MoveEntry> Preview(IReadOnlyList<MoveFile> files, string destination) =>
         Plan(files, destination).Entries;
 
-    public static MoveBatch Move(IReadOnlyList<MoveFile> files, string destination, string runDirectory,
+    public static MoveBatch Move(IReadOnlyList<MoveFile> files, string destination, Action<MoveJournal> save,
         IReadOnlyList<MoveEntry>? preview = null)
     {
         var batch = Plan(files, destination);
@@ -29,7 +28,7 @@ public static class MoveService
             using var stream = new FileStream(marker, FileMode.CreateNew, FileAccess.Write);
             stream.Write("MediaSweep quarantine folder, excluded from scans.\n"u8);
         }
-        return Transfer(runDirectory, batch, undo: false);
+        return Transfer(save, batch, undo: false);
     }
 
     private static MoveBatch Plan(IReadOnlyList<MoveFile> files, string destination)
@@ -62,27 +61,14 @@ public static class MoveService
         return batch;
     }
 
-    public static MoveBatch Undo(string runDirectory, string batchId)
-    {
-        if (!Guid.TryParseExact(batchId, "N", out var id)) throw new ArgumentException("Invalid move ID.");
-        var path = Path.Combine(runDirectory, "moves", $"{id:N}.json");
-        if (!File.Exists(path)) throw new ArgumentException("Move history not found.");
-        var batch = Read(path);
-        return Transfer(runDirectory, batch with { Errors = [] }, undo: true);
-    }
+    public static MoveBatch Undo(MoveJournal journal, Action<MoveJournal> save) =>
+        Transfer(save, Recover(journal) with { Errors = [] }, undo: true);
 
-    public static List<MoveBatch> History(string runDirectory)
+    private static MoveBatch Transfer(Action<MoveJournal> save, MoveBatch batch, bool undo)
     {
-        var folder = Path.Combine(runDirectory, "moves");
-        if (!Directory.Exists(folder)) return [];
-        return Directory.EnumerateFiles(folder, "*.json").Select(Read).OrderByDescending(m => m.Created).ToList();
-    }
-
-    private static MoveBatch Transfer(string runDirectory, MoveBatch batch, bool undo)
-    {
-        // Record every intended destination before touching media, even on a cross-volume move.
-        Save(runDirectory, new Journal(batch, Moving: !undo, Restoring: undo));
-        var result = batch with { Entries = [] };
+        // The caller commits the complete plan before the first move. An interrupted transfer is recoverable.
+        save(new MoveJournal(batch, Moving: !undo, Restoring: undo));
+        var result = batch with { Entries = [], Errors = [] };
         foreach (var entry in batch.Entries)
         {
             if (entry.Restored)
@@ -125,7 +111,7 @@ public static class MoveService
                 result.Errors.Add($"Could not write the CLI manifest. Use Undo in MediaSweep. {e.Message}");
             }
         }
-        Save(runDirectory, new Journal(result));
+        save(new MoveJournal(result));
         return result;
     }
 
@@ -145,29 +131,17 @@ public static class MoveService
             if (dir.LinkTarget is not null) throw new IOException($"Cannot move files through a link: {dir.FullName}");
     }
 
-    private static void Save(string runDirectory, Journal journal)
+    public static MoveBatch Recover(MoveJournal journal)
     {
-        var folder = Directory.CreateDirectory(Path.Combine(runDirectory, "moves"));
-        var path = Path.Combine(folder.FullName, journal.Batch.Id + ".json");
-        var temporary = Path.Combine(folder.FullName, Path.GetRandomFileName());
-        using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
-        {
-            JsonSerializer.Serialize(stream, journal);
-            stream.Flush(flushToDisk: true);
-        }
-        File.Move(temporary, path, overwrite: true);
-    }
-
-    private static MoveBatch Read(string path)
-    {
-        using var stream = File.OpenRead(path);
-        var journal = JsonSerializer.Deserialize<Journal>(stream) ?? throw new JsonException("Invalid move history.");
         var batch = journal.Batch;
-        if (batch.Id != Path.GetFileNameWithoutExtension(path)) throw new JsonException("Move ID mismatch.");
         if (!journal.Moving && !journal.Restoring) return batch;
 
         // An unexpected shutdown may have left only the plan. Infer completed moves conservatively.
-        batch.Errors.Add("The operation was interrupted. Check the original and quarantine folders.");
+        batch = batch with
+        {
+            Entries = [.. batch.Entries],
+            Errors = [.. batch.Errors, "The operation was interrupted. Check the original and quarantine folders."]
+        };
         if (journal.Moving) batch.Entries.RemoveAll(e => File.Exists(e.From) || !Matches(e.To, e));
         if (journal.Restoring)
         {

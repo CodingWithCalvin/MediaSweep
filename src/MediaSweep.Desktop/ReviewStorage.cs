@@ -1,0 +1,141 @@
+using Microsoft.Data.Sqlite;
+using System.IO;
+using System.Text.Json;
+using static MediaSweep.ReportWriter;
+
+namespace MediaSweep.Desktop;
+
+internal sealed partial class ScanDatabase
+{
+    private static void SaveReport(SqliteConnection db, SqliteTransaction tx, string runId, ReportDto report)
+    {
+        // The summary and ordered duplicate groups are immutable. File rows can be joined
+        // with user decisions without editing or rewriting the scan results.
+        if (report.Files is null || report.Settings is null || report.Stats is null ||
+            report.Exact is null || report.Similar is null || report.Videos is null ||
+            report.Errors is null || report.Junk is null)
+            throw new InvalidDataException("Incomplete scan report.");
+        using var summary = Sql(db, tx, "INSERT INTO reports(run_id,metadata) VALUES($run,$metadata)",
+            ("$run", runId), ("$metadata", JsonSerializer.Serialize(report with { Files = [] })));
+        summary.ExecuteNonQuery();
+        using var insert = Sql(db, tx, """
+            INSERT INTO report_files(run_id,file_id,path,size,mtime_ticks,kind,width,height,taken,duration,
+                                     sharpness,junk,reasons,companion,live,model,flagged,reason)
+            VALUES($run,$id,$path,$size,$mtime,$kind,$width,$height,$taken,$duration,
+                   $sharp,$junk,$reasons,$companion,$live,$model,$flagged,$reason)
+            """, ("$run", runId));
+        var p = insert.Parameters;
+        foreach (var name in new[] { "$id", "$path", "$size", "$mtime", "$kind", "$width", "$height", "$taken",
+            "$duration", "$sharp", "$junk", "$reasons", "$companion", "$live", "$model", "$flagged", "$reason" })
+            p.AddWithValue(name, DBNull.Value);
+        insert.Prepare();
+        for (int i = 0; i < report.Files.Count; i++)
+        {
+            var f = report.Files[i];
+            if (f is null || f.Id != i || f.MTimeTicks is null || string.IsNullOrEmpty(f.Path) || f.Reasons is null)
+                throw new InvalidDataException("Invalid report file.");
+            p["$id"].Value = i;
+            p["$path"].Value = f.Path;
+            p["$size"].Value = f.Size;
+            p["$mtime"].Value = f.MTimeTicks;
+            p["$kind"].Value = f.Kind;
+            p["$width"].Value = f.W;
+            p["$height"].Value = f.H;
+            p["$taken"].Value = f.Taken;
+            p["$duration"].Value = f.Dur;
+            p["$sharp"].Value = (object?)f.Sharp ?? DBNull.Value;
+            p["$junk"].Value = f.Junk;
+            p["$reasons"].Value = JsonSerializer.Serialize(f.Reasons);
+            p["$companion"].Value = (object?)f.Companion ?? DBNull.Value;
+            p["$live"].Value = f.Live;
+            p["$model"].Value = (object?)f.Review?.Model ?? DBNull.Value;
+            p["$flagged"].Value = (object?)f.Review?.Flagged ?? DBNull.Value;
+            p["$reason"].Value = (object?)f.Review?.Reason ?? DBNull.Value;
+            insert.ExecuteNonQuery();
+        }
+    }
+
+    public (ReportDto Data, int[]? Selection, HashSet<int> NotJunk) LoadReview(string runId)
+    {
+        using var db = OpenConnection();
+        using var summary = Sql(db, null, """
+            SELECT metadata,has_selection FROM reports JOIN runs ON id=run_id WHERE run_id=$run
+            """, ("$run", runId));
+        ReportDto data;
+        List<int>? selected;
+        using (var row = summary.ExecuteReader())
+        {
+            if (!row.Read()) throw new InvalidDataException("Missing scan report.");
+            data = Decode<ReportDto>(row.GetString(0));
+            selected = row.GetBoolean(1) ? [] : null;
+        }
+
+        // Use the same Unicode case folding as the original Windows file-version keys.
+        db.CreateFunction("path_key", (string path) => path.ToUpperInvariant(), isDeterministic: true);
+        using var files = Sql(db, null, """
+            SELECT f.file_id,f.path,f.size,f.mtime_ticks,f.kind,f.width,f.height,f.taken,f.duration,
+                   f.sharpness,f.junk,f.reasons,f.companion,f.live,f.model,f.flagged,f.reason,
+                   s.file_id IS NOT NULL, n.path_key IS NOT NULL
+            FROM report_files f
+            LEFT JOIN selections s ON s.run_id=f.run_id AND s.file_id=f.file_id
+            LEFT JOIN not_junk n ON n.path_key=path_key(f.path) AND n.size=f.size AND n.mtime_ticks=f.mtime_ticks
+            WHERE f.run_id=$run ORDER BY f.file_id
+            """, ("$run", runId));
+        using var r = files.ExecuteReader();
+        var notJunk = new HashSet<int>();
+        while (r.Read())
+        {
+            var id = r.GetInt32(0);
+            if (id != data.Files.Count) throw new InvalidDataException("Missing file in scan results.");
+            var path = r.GetString(1);
+            data.Files.Add(new FileDto(id, path, Path.GetFileName(path), Path.GetDirectoryName(path) ?? "", null,
+                r.GetString(4), r.GetInt64(2), r.GetInt32(5), r.GetInt32(6), r.GetString(7), r.GetDouble(8),
+                r.IsDBNull(9) ? null : r.GetDouble(9), r.GetDouble(10), Decode<string[]>(r.GetString(11)),
+                r.IsDBNull(12) ? null : r.GetString(12), r.GetBoolean(13), r.GetInt64(3),
+                r.IsDBNull(14) ? null : new PhotoReview(r.GetString(14), r.GetBoolean(15), r.GetString(16))));
+            if (r.GetBoolean(17)) selected?.Add(id);
+            if (r.GetBoolean(18)) notJunk.Add(id);
+        }
+        return (data, selected?.ToArray(), notJunk);
+    }
+
+    public void SaveSelection(string runId, IEnumerable<int> ids)
+    {
+        using var db = OpenConnection();
+        using var tx = db.BeginTransaction();
+        SaveSelection(db, tx, runId, ids);
+        tx.Commit();
+    }
+
+    private static void SaveSelection(SqliteConnection db, SqliteTransaction tx, string runId, IEnumerable<int> ids)
+    {
+        // An explicitly cleared selection must not bring back suggested duplicates on restart.
+        using var clear = Sql(db, tx, """
+            UPDATE runs SET has_selection=1 WHERE id=$run;
+            DELETE FROM selections WHERE run_id=$run;
+            """, ("$run", runId));
+        clear.ExecuteNonQuery();
+        using var insert = Sql(db, tx, "INSERT INTO selections(run_id,file_id) VALUES($run,$id)",
+            ("$run", runId), ("$id", 0));
+        foreach (var id in ids)
+        {
+            insert.Parameters["$id"].Value = id;
+            insert.ExecuteNonQuery();
+        }
+    }
+
+    private const string InsertNotJunk =
+        "INSERT OR IGNORE INTO not_junk(path_key,size,mtime_ticks) VALUES($path,$size,$mtime)";
+
+    public void SetNotJunk(string runId, FileDto file, bool notJunk, IEnumerable<int> selection)
+    {
+        using var db = OpenConnection();
+        using var tx = db.BeginTransaction();
+        using var cmd = Sql(db, tx, notJunk ? InsertNotJunk :
+            "DELETE FROM not_junk WHERE path_key=$path AND size=$size AND mtime_ticks=$mtime",
+            ("$path", file.Path.ToUpperInvariant()), ("$size", file.Size), ("$mtime", file.MTimeTicks));
+        cmd.ExecuteNonQuery();
+        SaveSelection(db, tx, runId, selection);
+        tx.Commit();
+    }
+}

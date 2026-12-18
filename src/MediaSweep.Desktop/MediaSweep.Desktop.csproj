@@ -11,6 +11,8 @@
     <Company>Coding With Calvin</Company>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
     <InternalsVisibleTo Include="MediaSweep.Desktop.Tests" />
     <ProjectReference Include="../MediaSweep/MediaSweep.csproj" />
     <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />

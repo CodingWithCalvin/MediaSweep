@@ -291,6 +291,7 @@
                     </StackPanel>
                   </ScrollViewer>
                   <WrapPanel Grid.Row="2" Margin="0,10,0,0">
+                    <Button x:Name="NotJunkButton" Click="ToggleNotJunk" Content="Not junk" Padding="12,7" Visibility="Collapsed"/>
                     <Button Content="Open file" Click="OpenMedia" Padding="12,7"/>
                     <Button Content="Show in folder" Click="RevealMedia" Padding="12,7"/>
                   </WrapPanel>

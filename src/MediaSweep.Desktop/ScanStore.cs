@@ -33,66 +33,42 @@ internal sealed record Run(string Id, string Name, string[] Roots, bool Videos, 
 }
 
 /// <summary>Each scan owns an immutable report and a separate, editable selection and move history.</summary>
-internal sealed class ScanStore(string root)
+internal sealed partial class ScanStore
 {
-    public string Root { get; } = Path.GetFullPath(root);
+    public string Root { get; }
+    internal ScanDatabase Database { get; }
+
+    public ScanStore(string root)
+    {
+        Root = Path.GetFullPath(root);
+        Database = new ScanDatabase(Root);
+    }
+
     public string Folder(Run run) => Path.Combine(Root, "runs", run.Id);
-    public string SettingsFile => Path.Combine(Root, "settings.json");
-    public string SelectionFile(Run run) => Path.Combine(Folder(run), "selection.json");
-    private string SummaryFile(Run run) => Path.Combine(Folder(run), "run.json");
-    private string ReportFile(Run run) => Path.Combine(Folder(run), "review.json");
-
-    public static T Read<T>(string file)
-    {
-        using var input = File.OpenRead(file);
-        return JsonSerializer.Deserialize<T>(input) ?? throw new InvalidDataException($"Empty file: {file}");
-    }
-
-    public static void Write<T>(string file, T data)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        var temp = file + ".tmp";
-        using (var stream = File.Create(temp)) JsonSerializer.Serialize(stream, data);
-        File.Move(temp, file, true);
-    }
-
-    public List<Run> History(out int unreadable)
-    {
-        unreadable = 0;
-        var history = new List<Run>();
-        var runs = Directory.CreateDirectory(Path.Combine(Root, "runs"));
-        foreach (var dir in runs.EnumerateDirectories())
-        {
-            if (!Guid.TryParseExact(dir.Name, "N", out _)) continue;
-            try
-            {
-                var run = Read<Run>(Path.Combine(dir.FullName, "run.json"));
-                if (run.Id != dir.Name || run.Roots is not { Length: > 0 } || run.Options is null)
-                    throw new InvalidDataException("Invalid scan record.");
-                if (run.Status == "Scanning") run.Status = "Interrupted";
-                history.Add(run);
-            }
-            catch (Exception e) when (e is JsonException or IOException or InvalidDataException or UnauthorizedAccessException)
-            {
-                unreadable++;
-            }
-        }
-        return history.OrderByDescending(r => r.Started).ToList();
-    }
+    public Preferences LoadPreferences() => Database.LoadPreferences();
+    public void SavePreferences(Preferences preferences) => Database.SavePreferences(preferences);
+    public List<Run> History(out int unreadable) => Database.History(out unreadable);
+    public void SaveSelection(Run run, IEnumerable<int> ids) => Database.SaveSelection(run.Id, ids);
 
     public Review Open(Run run)
     {
-        var selected = SelectionFile(run);
-        return new Review(Read<ReportDto>(ReportFile(run)), MoveService.History(Folder(run)),
-            File.Exists(selected) ? Read<int[]>(selected) : null);
+        var (data, selection, notJunk) = Database.LoadReview(run.Id);
+        return new Review(data, Moves(run), selection, notJunk);
+    }
+
+    public void SetNotJunk(Run run, Review review, int id, bool notJunk)
+    {
+        Database.SetNotJunk(run.Id, review.Data.Files[id], notJunk, review.SelectionWithout(id));
+        review.SetNotJunk(id, notJunk);
     }
 
     public async Task ScanAsync(Run run, LocalVision vision, Action<ScanProgress> progress, CancellationToken ct,
         CancellationToken skipVision = default)
     {
-        Write(SummaryFile(run), run);
+        Database.SaveRun(run);
         var settings = run.Options;
-        var options = new ScanOptions(run.Roots, Folder(run), Path.Combine(Root, "cache.json"),
+        // The desktop supplies its own cache provider. Never pass the database as a CLI JSON cache path.
+        var options = new ScanOptions(run.Roots, Folder(run), string.Empty,
             settings.Similarity, 50, settings.Threads, run.Videos, run.Cloud, [.. settings.Excludes, Root], null, false);
         string? stage = null;
         void Report(ScanProgress p)
@@ -109,15 +85,16 @@ internal sealed class ScanStore(string root)
         {
             var results = await ScanCommand.ScanAsync(options, Report, ct, run.Vision
                 ? (results, token) => InspectPhotosAsync(results, run, vision, Report, token, skipVision)
-                : null);
+                : null, analysisCache: Database.LoadAnalysis());
             var data = CreateData(results, options, includeAll: true);
-            Write(ReportFile(run), data);
             run.Log($"{data.Stats.Photos:N0} photos · {data.Stats.Videos:N0} videos · {data.Errors.Count:N0} unreadable");
             if (results.SkippedCloudOnly + results.SkippedEmpty > 0)
                 run.Log($"Skipped {results.SkippedCloudOnly:N0} cloud-only files and {results.SkippedEmpty:N0} empty files.");
             if (!results.VideosAnalyzed && data.Stats.Videos > 0)
                 run.Log("ffmpeg unavailable. Videos received exact duplicate checks only.");
             run.Status = "Ready for review";
+            Database.SaveRun(run, data);
+            return;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -129,7 +106,7 @@ internal sealed class ScanStore(string root)
             run.Status = "Scan failed";
             run.Log(e.Message);
         }
-        Write(SummaryFile(run), run);
+        Database.SaveRun(run);
     }
 
     private sealed class SetupProgress(Action<ScanProgress> report) : IProgress<string>
@@ -147,13 +124,17 @@ internal sealed class ScanStore(string root)
         var ct = review.Token;
         int checkedCount = 0, cached = 0, failures = 0, consecutiveFailures = 0;
         bool persist = !(run.Options.UseLlama && run.Options.Managed.UseExisting);
-        var path = Path.Combine(Root, "vision-cache.json");
         var cache = new Dictionary<string, VisionFinding>();
+        var pending = new Dictionary<string, VisionFinding>();
         void SaveCache()
         {
-            if (!persist || checkedCount == cached) return;
-            try { Write(path, cache); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            if (!persist || pending.Count == 0) return;
+            try
+            {
+                Database.SaveFindings(pending);
+                pending.Clear();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Data.Common.DbException)
             {
                 persist = false;
                 run.Log("Could not save the model cache. " + ex.Message);
@@ -177,11 +158,7 @@ internal sealed class ScanStore(string root)
             var scope = managed is null ? vision.CacheScope(model) : managed.CacheScope ?? run.Id;
             var version = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(VisionFinding.Prompt + scope)));
 
-            if (persist && File.Exists(path))
-            {
-                try { cache = Read<Dictionary<string, VisionFinding>>(path); }
-                catch (JsonException) { run.Log("Rebuilding the local model cache."); }
-            }
+            if (persist) cache = Database.LoadFindings(version);
             report(new("Reviewing photos with " + model, 0, photos.Count));
             foreach (var photo in photos)
             {
@@ -191,8 +168,12 @@ internal sealed class ScanStore(string root)
                     var jpeg = ImageAnalyzer.Preview(photo.Path, 768);
                     var key = version + "/" + Convert.ToHexString(SHA256.HashData(jpeg));
                     if (cache.TryGetValue(key, out var finding)) cached++;
-                    else cache[key] = finding = managed is null ? await vision.InspectAsync(model, jpeg, ct) :
-                        await managed.InspectAsync(jpeg, ct);
+                    else
+                    {
+                        cache[key] = finding = managed is null ? await vision.InspectAsync(model, jpeg, ct) :
+                            await managed.InspectAsync(jpeg, ct);
+                        if (persist) pending[key] = finding;
+                    }
                     photo.Review = new PhotoReview(model, finding.Flagged, finding.Reason);
                     checkedCount++;
                     consecutiveFailures = 0;

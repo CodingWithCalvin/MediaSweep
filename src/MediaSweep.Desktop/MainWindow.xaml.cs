@@ -26,15 +26,12 @@ public partial class MainWindow : Window
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         Version.Text = "MEDIASWEEP   /   " + typeof(App).Assembly.GetName().Version?.ToString(3);
-        if (File.Exists(store.SettingsFile))
-        {
-            try { _preferences = ScanStore.Read<Preferences>(store.SettingsFile); }
-            catch (Exception ex) { Alert("Using default settings.\n\n" + ex.Message); }
-        }
+        try { _preferences = store.LoadPreferences(); }
+        catch (Exception ex) { Alert("Using default settings.\n\n" + ex.Message); }
         var history = store.History(out int unreadable);
         foreach (var run in history) History.Items.Add(run);
         Setup(null);
-        if (unreadable > 0) StatusText.Text = $"Could not load {unreadable} scan records. The files remain in {_store.Root}.";
+        if (unreadable > 0) StatusText.Text = $"Could not load {unreadable} saved records. Original files remain in {_store.Root}.";
         else if (History.HasItems) History.SelectedIndex = 0;
     }
 

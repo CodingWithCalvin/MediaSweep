@@ -107,7 +107,7 @@ internal static class WindowTests
                 throw new Exception("Manual model setup must be available without automatic downloads.");
             window.ManagedPanel.Downloads.IsChecked = false;
             Click(window.SaveButton);
-            var prefs = ScanStore.Read<Preferences>(store.SettingsFile);
+            var prefs = store.LoadPreferences();
             if (!prefs.UseLlama || prefs.Managed.CpuThreads != 3 || prefs.Managed.ModelFile != Path.Combine(work, "test.gguf") ||
                 prefs.Managed.ProjectorFile != Path.Combine(work, "mmproj-test.gguf"))
                 throw new Exception("Settings did not retain model, projector, or performance choices.");
@@ -115,12 +115,38 @@ internal static class WindowTests
             Click(window.RescanButton);
             if (window.Sources.Text != library || window.UseVision.IsChecked != false)
                 throw new Exception("Scan again must retain source and options.");
+            using (var dark = new MagickImage(MagickColors.Black, 640, 480))
+                dark.Write(Path.Combine(library, "Night.jpg"));
             window.UseVision.IsChecked = true;
             Click(window.ScanButton);
             for (var i = 0; i < 100 && window.ResultsPage.Visibility != Visibility.Visible; i++) await Task.Delay(100);
             if (window.History.Items.Count != 2 || !store.History(out _).First().Vision ||
                 window.ResultWarning.Visibility != Visibility.Visible || window.GridResults.Items.Count != 2)
                 throw new Exception("Repeat scan with an unavailable model did not preserve history and results.");
+            window.Filter.SelectedIndex = (int)Category.Junk;
+            window.Threshold.Value = 96;
+            window.Search.Text = "Night.jpg";
+            Click(window.PickShown);
+            await Capture("junk");
+            if (window.GridResults.SelectedItem is not ResultRow { Selected: true } ||
+                !window.NotJunkButton.IsVisible || !window.JunkStat.Text.StartsWith("1 "))
+                throw new Exception("A flagged photo should have a Not junk action.");
+            Click(window.NotJunkButton);
+            if (window.GridResults.Items.Count != 0 || window.Filter.SelectedIndex != (int)Category.Junk ||
+                window.Threshold.Value != 96 || window.Search.Text != "Night.jpg" ||
+                !window.JunkStat.Text.StartsWith("0 ") || !window.SelectionCount.Text.StartsWith("1 selected"))
+                throw new Exception("Not junk should remove the flag and its move pick without resetting the filters.");
+            window.Filter.SelectedIndex = (int)Category.NotJunk;
+            await Capture("not-junk");
+            if (window.GridResults.SelectedItem is not ResultRow { NotJunk: true, CanSelect: false } ||
+                !window.NotJunkButton.IsVisible || window.PickShown.IsVisible)
+                throw new Exception("Corrected photos must be available for undo and excluded from bulk moves.");
+            Click(window.NotJunkButton);
+            window.Filter.SelectedIndex = (int)Category.Junk;
+            if (window.GridResults.SelectedItem is not ResultRow { Selected: false, NotJunk: false } ||
+                !window.JunkStat.Text.StartsWith("1 ") ||
+                store.Open(store.History(out _).First()).SelectedFiles().Any(f => f.Path.EndsWith("Night.jpg")))
+                throw new Exception("Undo should restore findings without checking the move box.");
             Click(window.NewButton);
             if (window.UseVision.IsChecked != false) throw new Exception("AI must be opt-in.");
             await CheckMaximizeAsync(window);

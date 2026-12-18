@@ -1,0 +1,104 @@
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using static MediaSweep.ReportWriter;
+
+namespace MediaSweep.Desktop.Tests;
+
+internal static class StorageTests
+{
+    public static async Task RunAsync(string work)
+    {
+        var root = Path.Combine(work, "history");
+        var library = Path.Combine(work, "Photos");
+        var settings = new Preferences
+        {
+            Similarity = 6, Excludes = ["Archive"], UseLlama = true,
+            Managed = new() { PromptThreads = 3, ModelDirectory = Path.Combine(work, "models") }
+        };
+        FileDto Photo(int id, string name) => new(id, Path.Combine(library, name), name, library, null,
+            "image", 120, 640, 480, "2026-01-01 10:00", 0, null, 0, [], null, false, 639028224000000001L, null);
+        var flagged = Photo(2, "Winter.jpg") with
+        {
+            Junk = .92, Reasons = ["Low contrast"], Review = new PhotoReview("local", true, "Mostly white.")
+        };
+        var report = new ReportDto("2026-01-01 10:00:00", [library], new(6, 4, 8, 50), new(3, 0, 360, 120, 0, false),
+            [Photo(0, "Summer.jpg"), Photo(1, "Summer - Copy.jpg"), flagged],
+            [new(0, [new(0, null, null), new(1, null, null)], 120)], [], [], [2], []);
+
+        // Build the old on-disk layout independently of the production storage implementation.
+        var legacy = new Dictionary<string, string>();
+        legacy[Path.Combine(root, "settings.json")] = JsonSerializer.Serialize(settings);
+        var analysis = new MediaInfo { Path = flagged.Path, Size = flagged.Size, MTimeTicks = flagged.MTimeTicks!.Value,
+            Width = flagged.W, Height = flagged.H, Analyzed = true, FullHash = "abc" };
+        legacy[Path.Combine(root, "cache.json")] = JsonSerializer.Serialize(new[] { analysis });
+        legacy[Path.Combine(root, "vision-cache.json")] = JsonSerializer.Serialize(
+            new Dictionary<string, VisionFinding> { ["scope/image"] = new(true, "Mostly white.") });
+        legacy[Path.Combine(root, "not-junk.json")] = JsonSerializer.Serialize(new[]
+        {
+            new { Path = flagged.Path.ToUpperInvariant(), flagged.Size, flagged.MTimeTicks }
+        });
+        Run AddRun(string name, int day, int[]? picks)
+        {
+            var run = new Run(Guid.NewGuid().ToString("N"), name, [library], false, false, true,
+                settings, new DateTimeOffset(2026, 1, day, 10, 0, 0, TimeSpan.Zero))
+                { Status = "Ready for review", Activity = ["Completed review"] };
+            var folder = Path.Combine(root, "runs", run.Id);
+            legacy[Path.Combine(folder, "run.json")] = JsonSerializer.Serialize(run);
+            legacy[Path.Combine(folder, "review.json")] = JsonSerializer.Serialize(report);
+            if (picks != null) legacy[Path.Combine(folder, "selection.json")] = JsonSerializer.Serialize(picks);
+            return run;
+        }
+        var custom = AddRun("Custom", 3, [0]);
+        var cleared = AddRun("Cleared", 2, []);
+        var untouched = AddRun("Untouched", 1, null);
+        legacy[Path.Combine(root, "runs", Guid.NewGuid().ToString("N"), "run.json")] = "{broken";
+        foreach (var (path, json) in legacy)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, json);
+        }
+
+        var store = new ScanStore(root);
+        var runs = store.History(out int skipped);
+        Check(File.Exists(Path.Combine(root, "mediasweep.db")) && skipped == 1 &&
+              runs.Select(r => r.Id).SequenceEqual([custom.Id, cleared.Id, untouched.Id]),
+            "Import every valid scan in date order and report the damaged record.");
+        Check(JsonSerializer.Serialize(store.LoadPreferences()) == JsonSerializer.Serialize(settings) &&
+              runs[0].Ready && runs[0].Activity.SequenceEqual(custom.Activity), "Preserve settings and scan activity.");
+        var cache = store.Database.LoadAnalysis();
+        Check(cache.Read([library], default).Single().FullHash == "abc" &&
+              store.Database.LoadFindings("scope")["scope/image"].Flagged,
+            "Import the per-file analysis cache and the model-specific vision cache.");
+        cache.Remove(analysis.Path);
+        cache.Save();
+        var review = store.Open(runs[0]);
+        Check(review.Selection.SetEquals([0]) && store.Open(runs[1]).Selection.Count == 0 &&
+              store.Open(runs[2]).Selection.SetEquals([1]), "Distinguish saved picks, cleared picks and defaults.");
+        Check(review.NotJunk.SetEquals([2]) && !review.ModelFlags.Any() && !review.JunkFiles(50).Any() &&
+              JsonSerializer.Serialize(review.Data) == JsonSerializer.Serialize(report),
+            "Apply the file-version correction without changing the original report.");
+
+        store.SavePreferences(settings with { Similarity = 14 });
+        store.SetNotJunk(custom, review, flagged.Id, false);
+        store.SaveSelection(custom, []);
+        store.SaveSelection(cleared, [1]);
+        var again = new ScanStore(root);
+        Check(!again.Database.LoadAnalysis().Read([library], default).Any(),
+            "Restart must not re-import stale cache entries.");
+        var history = again.History(out _);
+        Check(history.Count == 3 && history[0].Options.Similarity == 6 && again.LoadPreferences().Similarity == 14,
+            "Restart must preserve new preferences and each scan's original settings.");
+        var reopened = again.Open(history[0]);
+        Check(reopened.Selection.Count == 0 && again.Open(history[1]).Selection.SetEquals([1]) &&
+              reopened.ModelFlags.Single().Review == flagged.Review && reopened.JunkFiles(50).Single().Id == flagged.Id,
+            "A restart must not replay stale JSON over updated selections and corrections.");
+        Check(legacy.All(entry => File.ReadAllBytes(entry.Key).SequenceEqual(Encoding.UTF8.GetBytes(entry.Value))),
+            "Leave legacy files intact for recovery.");
+    }
+
+    private static void Check(bool ok, string message)
+    {
+        if (!ok) throw new InvalidOperationException(message);
+    }
+}
