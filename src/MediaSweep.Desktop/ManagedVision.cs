@@ -171,30 +171,49 @@ internal sealed class ManagedVision : IAsyncDisposable
             new { type = "text", text = VisionFinding.Prompt },
             new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + Convert.ToBase64String(jpeg) } },
         ];
-        var request = new
-        {
-            model = _model,
-            messages = new[] { new { role = "user", content } },
-            stream = false,
-            temperature = 0,
-            seed = 42,
-            max_tokens = 160,
-            chat_template_kwargs = new { enable_thinking = false },
-            response_format = new
-            {
-                type = "json_schema",
-                json_schema = new { name = "photo_review", strict = true, schema = VisionFinding.Schema },
-            },
-        };
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(_timeoutSeconds));
-        try
+
+        async Task<Choice> RequestAsync(int maxTokens)
         {
+            timeout.Token.ThrowIfCancellationRequested();
+            var request = new
+            {
+                model = _model,
+                messages = new[] { new { role = "user", content } },
+                stream = false,
+                temperature = 0,
+                seed = 42,
+                max_tokens = maxTokens,
+                chat_template_kwargs = new { enable_thinking = false },
+                response_format = new
+                {
+                    type = "json_schema",
+                    json_schema = new { name = "photo_review", strict = true, schema = VisionFinding.Schema },
+                },
+            };
             using var response = await _http.PostAsJsonAsync("v1/chat/completions", request, timeout.Token);
             response.EnsureSuccessStatusCode();
             var completion = await response.Content.ReadFromJsonAsync<Completion>(timeout.Token);
-            if (completion?.Choices is not [{ FinishReason: "stop", Message: { Content: { } answer, Refusal: null or "" } }])
-                throw new InvalidDataException("llama.cpp did not return a complete answer.");
+            if (completion?.Choices is not [{ } choice])
+                throw new InvalidDataException("llama.cpp did not return a single photo review.");
+            if (choice.FinishReason == "content_filter" || !string.IsNullOrEmpty(choice.Message?.Refusal))
+                throw new InvalidDataException("llama.cpp declined to review this photo.");
+            return choice;
+        }
+
+        try
+        {
+            // Both attempts share the photo's timeout. Never parse or cache a truncated answer.
+            const int maxTokens = 160;
+            var choice = await RequestAsync(maxTokens);
+            if (choice.FinishReason == "length") choice = await RequestAsync(maxTokens * 2);
+            if (choice.FinishReason == "length")
+                throw new InvalidDataException($"llama.cpp reported a length limit even after retrying with {maxTokens * 2} tokens.");
+            if (choice.FinishReason != "stop")
+                throw new InvalidDataException("llama.cpp ended the review without signaling completion.");
+            if (choice.Message?.Content is not { } answer || string.IsNullOrWhiteSpace(answer))
+                throw new InvalidDataException("llama.cpp returned an empty photo review.");
             return VisionFinding.Parse(answer);
         }
         catch (OperationCanceledException e) when (!ct.IsCancellationRequested)

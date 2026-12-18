@@ -27,7 +27,7 @@ internal sealed record VisionFinding([property: JsonRequired] bool Flagged, stri
         properties = new
         {
             issue = new { type = "string", @enum = new[] { "none", "obstruction", "accidental_framing" } },
-            reason = new { type = "string", description = "Evidence for an accident only. Use an empty string for none." },
+            reason = new { type = "string", maxLength = 120, description = "Evidence for an accident only. Use an empty string for none." },
         },
         required = new[] { "issue", "reason" },
         additionalProperties = false,

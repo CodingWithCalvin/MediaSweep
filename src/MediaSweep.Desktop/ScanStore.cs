@@ -164,7 +164,7 @@ internal sealed partial class ScanStore
         if (photos.Count == 0) return;
         using var review = CancellationTokenSource.CreateLinkedTokenSource(scanToken, skipVision);
         var ct = review.Token;
-        int checkedCount = 0, cached = 0, failures = 0, consecutiveFailures = 0;
+        int checkedCount = 0, cached = 0, failures = 0, consecutiveTimeouts = 0;
         bool persist = !(run.Options.UseLlama && run.Options.Managed.UseExisting);
         var cache = new Dictionary<string, VisionFinding>();
         var pending = new Dictionary<string, VisionFinding>();
@@ -201,7 +201,8 @@ internal sealed partial class ScanStore
             var version = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(VisionFinding.Prompt + scope)));
 
             if (persist) cache = Database.LoadFindings(version);
-            report(new("Reviewing photos with " + model, 0, photos.Count));
+            var stage = "Reviewing photos with " + model;
+            report(new(stage, 0, photos.Count));
             foreach (var photo in photos)
             {
                 ct.ThrowIfCancellationRequested();
@@ -212,24 +213,32 @@ internal sealed partial class ScanStore
                     if (cache.TryGetValue(key, out var finding)) cached++;
                     else
                     {
-                        cache[key] = finding = managed is null ? await vision.InspectAsync(model, jpeg, ct) :
+                        finding = managed is null ? await vision.InspectAsync(model, jpeg, ct) :
                             await managed.InspectAsync(jpeg, ct);
+                        consecutiveTimeouts = 0;
+                        cache[key] = finding;
                         if (persist) pending[key] = finding;
                     }
                     photo.Review = new PhotoReview(model, finding.Flagged, finding.Reason);
                     checkedCount++;
-                    consecutiveFailures = 0;
                     if (checkedCount % 100 == 0) SaveCache();
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested &&
-                    ex is JsonException or InvalidDataException or TimeoutException or ImageMagick.MagickException or FileNotFoundException)
+                    ex is JsonException or InvalidDataException or TimeoutException or ImageMagick.MagickException
+                        or FileNotFoundException or UnauthorizedAccessException)
                 {
                     if (++failures <= 5) run.Log($"Skipped {Path.GetFileName(photo.Path)} · {ex.Message}");
-                    if (++consecutiveFailures >= 3) throw;
+                    // A bad answer is specific to this photo. Only live requests tell us whether
+                    // the server is responding, so cache hits and preview failures leave the count alone.
+                    if (ex is JsonException or InvalidDataException) consecutiveTimeouts = 0;
+                    if (ex is TimeoutException) consecutiveTimeouts++;
                 }
-                report(new("Reviewing photos with " + model, checkedCount + failures, photos.Count));
+                report(new(stage, checkedCount + failures, photos.Count));
+                if (consecutiveTimeouts >= 3 && checkedCount + failures < photos.Count)
+                    throw new TimeoutException("Three requests in a row timed out. Check the local model or increase the request timeout.");
             }
-            if (failures > 0) run.Warn($"AI review skipped {failures:N0} photos. See Progress for details.");
+            if (failures > 0)
+                run.Warn($"AI review checked {checkedCount:N0} of {photos.Count:N0} photos and skipped {failures:N0}. See Progress for details.");
         }
         catch (OperationCanceledException) when (skipVision.IsCancellationRequested && !scanToken.IsCancellationRequested)
         {

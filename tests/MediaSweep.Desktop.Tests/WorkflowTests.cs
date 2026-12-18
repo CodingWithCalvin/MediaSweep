@@ -184,6 +184,45 @@ internal static class WorkflowTests
               !File.ReadAllText(Path.Combine(orientationStore.Folder(rescan), "report.html")).Contains("TinyLens") &&
               dismissed.Data.Files.Single(f => f.Path == portrait).Review is null,
             "Rescanning must apply Not junk before checking the rotation cache and exporting the report.");
+
+        await CheckIncompleteReplies(work);
+    }
+
+    private static async Task CheckIncompleteReplies(string work)
+    {
+        // Distinct preview widths identify each request without assuming a directory traversal order.
+        var library = Directory.CreateDirectory(Path.Combine(work, "partial-library")).FullName;
+        for (uint width = 120; width < 125; width++)
+        {
+            using var image = new MagickImage(MagickColors.Blue, width, 160);
+            image.Write(Path.Combine(library, $"{width}.jpg"));
+        }
+        var store = new ScanStore(Path.Combine(work, "partial-history"));
+        var ollama = new PhotoHandler { IncompleteReplies = 3 };
+        using var vision = new LocalVision(ollama);
+        Run NewRun() => new(Guid.NewGuid().ToString("N"), "Partial review", [library], false, false, true,
+            new Preferences { Model = LocalVision.DefaultModel, CheckRotation = false }, DateTimeOffset.UtcNow);
+
+        var first = NewRun();
+        var progress = new List<ScanProgress>();
+        await store.ScanAsync(first, vision, progress.Add, CancellationToken.None);
+        Check(first.Ready && first.Warning?.Contains("3") == true && ollama.Chats == 5 &&
+              ollama.Widths.Distinct().Count() == 5,
+            "Report three incomplete replies and keep checking later photos without retrying Ollama.");
+        var steps = progress.Where(p => p.Stage.StartsWith("Reviewing photos")).ToList();
+        Check(steps.All(p => p.Total == 5) && steps.Select(p => p.Completed).SequenceEqual(Enumerable.Range(0, 6)),
+            "Advance review progress once per photo, including each incomplete reply.");
+        var failed = ollama.Widths.Take(3).ToHashSet();
+        var files = store.Open(first).Data.Files;
+        Check(files.Count == 5 && files.All(f => failed.Contains(f.W) ? f.Review is null : f.Review?.Reason == Reason),
+            "Leave truncated replies unreviewed and retain the subsequent valid findings.");
+
+        store = new ScanStore(store.Root);
+        var next = NewRun();
+        await store.ScanAsync(next, vision, _ => { }, CancellationToken.None);
+        Check(next.Ready && next.Warning is null && ollama.Chats == 8 && failed.SetEquals(ollama.Widths.Skip(5)) &&
+              store.Open(next).Data.Files.All(f => f.Review?.Reason == Reason),
+            "A rescan must retry only incomplete replies and reuse the two successful reviews from disk.");
     }
 
     private static void CheckModelResults(Review review, string folder)
@@ -223,7 +262,9 @@ internal static class WorkflowTests
 
     private sealed class PhotoHandler : HttpMessageHandler
     {
-        public int Requests, Chats;
+        public int Requests, IncompleteReplies;
+        public readonly List<int> Widths = [];
+        public int Chats => Widths.Count;
         public bool Installed = true;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -238,9 +279,11 @@ internal static class WorkflowTests
                     return Json(new { capabilities = new[] { "vision" } });
                 case "/api/chat":
                 {
-                    Chats++;
                     var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
                     using var image = new MagickImage(body.GetProperty("messages")[0].GetProperty("images")[0].GetBytesFromBase64());
+                    Widths.Add((int)image.Width);
+                    if (Chats <= IncompleteReplies)
+                        return Json(new { done = true, done_reason = "length", message = new { content = "{\"issue\":" } });
                     var portrait = image.Height > image.Width;
                     var answer = new { issue = "obstruction", reason = portrait ? Reason : Caption };
                     var content = JsonSerializer.Serialize(answer);

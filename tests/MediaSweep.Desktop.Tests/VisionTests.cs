@@ -144,8 +144,23 @@ internal static class VisionTests
         Check(!(await session.InspectAsync([1, 2, 3], ct)).Flagged, "A llama.cpp caption became a flag.");
         server.Answer = """{"issue":"accidental_framing","reason":"The camera shows the inside of a pocket."}""";
         Check((await session.InspectAsync([1, 2, 3], ct)).Flagged, "Keep a supported llama.cpp framing finding.");
+        server.TokenLimits.Clear();
+        server.TruncateNext = true;
+        Check((await session.InspectAsync([1, 2, 3], ct)).Flagged && server.TokenLimits.SequenceEqual([160, 320]),
+            "Retry a truncated llama.cpp review once with more room for a complete answer.");
+        server.TokenLimits.Clear();
         server.Finish = "length";
         await ExpectAsync<InvalidDataException>(() => session.InspectAsync([1, 2, 3], ct));
+        Check(server.TokenLimits.SequenceEqual([160, 320]), "Never accept a length-limited reply, even if the JSON looks complete.");
+        server.TokenLimits.Clear();
+        server.Refusal = "Declined";
+        await ExpectAsync<InvalidDataException>(() => session.InspectAsync([1, 2, 3], ct));
+        Check(server.TokenLimits.Count == 1, "Do not retry a declined review.");
+        server.Refusal = null;
+        server.Finish = "stop";
+        server.Answer = "";
+        await ExpectAsync<InvalidDataException>(() => session.InspectAsync([1, 2, 3], ct));
+        Check(server.TokenLimits.Count == 2, "An empty reply should skip the photo.");
         using var cancel = new CancellationTokenSource();
         cancel.Cancel();
         await ExpectAsync<OperationCanceledException>(() => session.InspectAsync([1], cancel.Token));
@@ -159,6 +174,7 @@ internal static class VisionTests
         Check(schema.GetProperty("type").GetString() == "object" &&
               schema.GetProperty("required").EnumerateArray().Select(e => e.GetString()).SequenceEqual(["issue", "reason"]) &&
               fields.EnumerateObject().Count() == 2 && fields.GetProperty("reason").GetProperty("type").GetString() == "string" &&
+              fields.GetProperty("reason").GetProperty("maxLength").GetInt32() == 120 &&
               fields.GetProperty("issue").GetProperty("enum").EnumerateArray().Select(e => e.GetString())
                   .SequenceEqual(["none", "obstruction", "accidental_framing"]),
             "Ask the general model only for an accident classification and its supporting evidence.");
@@ -167,6 +183,9 @@ internal static class VisionTests
     private sealed class FakeLlama : HttpMessageHandler
     {
         public bool CheckedHealth, Vision = true;
+        public bool TruncateNext;
+        public readonly List<int> TokenLimits = [];
+        public string? Refusal;
         public string Finish = "stop";
         public string Answer = """{"issue":"none","reason":""}""";
 
@@ -189,7 +208,13 @@ internal static class VisionTests
                     var format = body.GetProperty("response_format").GetProperty("json_schema");
                     Check(format.GetProperty("strict").GetBoolean(), "Missing llama.cpp schema.");
                     CheckReviewRequest(parts[0].GetProperty("text").GetString(), format.GetProperty("schema"));
-                    var message = new { content = Answer };
+                    TokenLimits.Add(body.GetProperty("max_tokens").GetInt32());
+                    if (TruncateNext)
+                    {
+                        TruncateNext = false;
+                        return Json(new { choices = new[] { new { finish_reason = "length", message = new { content = "{\"issue\":" } } } });
+                    }
+                    var message = new { content = Answer, refusal = Refusal };
                     return Json(new { choices = new[] { new { finish_reason = Finish, message } } });
                 default:
                     throw new Exception($"Unexpected endpoint {uri}.");

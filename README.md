@@ -59,6 +59,8 @@ In **Settings → Local models**, choose an engine and save its settings. The se
 
 Enable **AI review for this scan** only when you want it. The app sends reduced JPEGs with metadata stripped to the selected local server. It has no cloud fallback. **Skip AI review** keeps completed checks and finishes the normal report. A model failure also leaves the standard results available. Model suggestions are experimental. Check **AI flags** and the explanation for each photo before deciding.
 
+If llama.cpp reports a length limit, MediaSweep retries that photo once with more room for the answer. If a reply is still incomplete, MediaSweep leaves that photo unreviewed and continues with the next one. **Progress** lists the first five skipped photos and their reasons. Three consecutive request timeouts stop AI review. Choose **Scan again** with AI review enabled to retry missing checks. Managed models reuse successful checks for unchanged previews. An existing llama.cpp server can change models, so its answers are reused only within a single scan.
+
 ## ✨ Features
 
 - 🔁 **Exact duplicates**: byte-identical files anywhere in the tree (size → head/tail hash → SHA-256, so big videos are only fully read when needed)
