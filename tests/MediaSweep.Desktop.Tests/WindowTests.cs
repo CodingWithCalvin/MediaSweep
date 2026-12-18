@@ -56,12 +56,13 @@ internal static class WindowTests
                 if ((Luminance(box.Foreground) + 0.05) / (Luminance(panel) + 0.05) < 4.5)
                     throw new Exception($"Low contrast on {box.Content}.");
             }
-            async Task Capture(string name)
+            async Task Capture(string name, FrameworkElement? target = null)
             {
-                await window.Dispatcher.InvokeAsync(window.UpdateLayout, DispatcherPriority.ApplicationIdle);
-                var image = new RenderTargetBitmap((int)window.Shell.ActualWidth, (int)window.Shell.ActualHeight, 96, 96,
+                target ??= window.Shell;
+                await window.Dispatcher.InvokeAsync(target.UpdateLayout, DispatcherPriority.ApplicationIdle);
+                var image = new RenderTargetBitmap((int)target.ActualWidth, (int)target.ActualHeight, 96, 96,
                     System.Windows.Media.PixelFormats.Pbgra32);
-                image.Render(window.Shell);
+                image.Render(target);
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(image));
                 using var file = File.Create(Path.Combine(output, name + ".png"));
@@ -147,6 +148,55 @@ internal static class WindowTests
                 !window.JunkStat.Text.StartsWith("1 ") ||
                 store.Open(store.History(out _).First()).SelectedFiles().Any(f => f.Path.EndsWith("Night.jpg")))
                 throw new Exception("Undo should restore findings without checking the move box.");
+            var scan = store.History(out _).First();
+            var report = store.Open(scan).Data;
+            var summer = report.Files.Single(f => f.Name == "Summer.jpg");
+            const string reason = "The scene is sideways. Rotate 90° clockwise.";
+            var flagged = summer with { Review = new PhotoReview("Test model", true, reason) };
+            report.Files[summer.Id] = flagged;
+            var sample = scan with { Id = Guid.NewGuid().ToString("N"), Name = "Review", Warning = null, Started = DateTimeOffset.Now };
+            store.Database.SaveRun(sample, report);
+            Click(window.NewButton);
+            window.History.Items.Insert(0, sample);
+            window.History.SelectedIndex = 0;
+            for (var i = 0; i < 60 && !window.RunButtons.IsEnabled; i++) await Task.Delay(100);
+            Click(window.FlagStat);
+            for (var i = 0; i < 60 && window.DetailPreview.Source is null; i++) await Task.Delay(100);
+            await Capture("flag-reason");
+            if (!window.FlagStat.IsVisible || !window.FlagPanel.IsVisible || window.FlagReason.Text != reason || !window.EditButton.IsVisible ||
+                !window.ProcessButton.IsVisible || !window.CompleteButton.IsVisible)
+                throw new Exception("Show the model's reason and review actions on flagged photos.");
+            var editor = new PhotoEditor(flagged)
+            {
+                ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -20000, Top = -20000
+            };
+            editor.Show();
+            try
+            {
+                for (var i = 0; i < 60 && !editor.SaveButton.IsEnabled; i++) await Task.Delay(100);
+                if (!editor.SaveButton.IsEnabled || editor.ReviewReason.Text != reason ||
+                    editor.OutputFormat.SelectedItem is not PhotoFormat { Encoder: MagickFormat.Jpeg } ||
+                    editor.ProcessOriginal.IsChecked != true)
+                    throw new Exception("Editor must show the reason and offer to mark the original processed.");
+                await Capture("editor", editor);
+                var width = editor.Preview.Source.Width;
+                Click(editor.RotateRightButton);
+                for (var i = 0; i < 60 && !editor.SaveButton.IsEnabled; i++) await Task.Delay(100);
+                if (!editor.SaveButton.IsEnabled || editor.Preview.Source.Height != width)
+                    throw new Exception("Rotation must update the preview.");
+            }
+            finally { editor.Close(); }
+            Click(window.ProcessButton);
+            if (window.GridResults.HasItems) throw new Exception("Processed photo remained flagged.");
+            window.Filter.SelectedIndex = (int)Category.Processed;
+            Click(window.CompleteButton);
+            if (!store.History(out _).First().Completed || window.GridResults.SelectedItem is not ResultRow { Processed: true })
+                throw new Exception("Completing a scan must retain access to processed photos.");
+            Click(window.CompleteButton);
+            Click(window.ProcessButton);
+            if (store.History(out _).First().Completed || !store.Open(sample).ModelFlags.Any())
+                throw new Exception("Reopen the scan and return the photo to its review queue.");
             Click(window.NewButton);
             if (window.UseVision.IsChecked != false) throw new Exception("AI must be opt-in.");
             await CheckMaximizeAsync(window);

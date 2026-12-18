@@ -73,7 +73,19 @@
                 <DataTemplate>
                   <StackPanel ToolTip="{Binding Library}">
                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock Text="{Binding Label}" FontSize="12" Foreground="#9AADC5" Margin="0,6,0,0"/>
+                    <TextBlock Text="{Binding Label}" FontSize="12" Margin="0,6,0,0">
+                      <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                          <Setter Property="Foreground" Value="#9AADC5"/>
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding Completed}" Value="True">
+                              <Setter Property="Foreground" Value="#83DDB3"/>
+                              <Setter Property="FontWeight" Value="SemiBold"/>
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </TextBlock.Style>
+                    </TextBlock>
                     <TextBlock Text="{Binding Date}" FontSize="11" Foreground="#7E91AB" Margin="0,5,0,0"/>
                   </StackPanel>
                 </DataTemplate>
@@ -89,6 +101,7 @@
             <StackPanel x:Name="RunButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
               <Button x:Name="ReportButton" Content="Open report" Click="OpenReport"/>
               <Button x:Name="FolderButton" Content="Report folder" Click="OpenFolder"/>
+              <Button x:Name="CompleteButton" Content="Mark complete" Click="ToggleComplete" Visibility="Collapsed"/>
               <Button x:Name="RescanButton" Content="Scan again" Click="SetupAgain" Margin="0"/>
             </StackPanel>
             <StackPanel Margin="0,0,16,0">
@@ -194,11 +207,13 @@
 
           <DockPanel x:Name="ResultsPage" Visibility="Collapsed">
             <StackPanel DockPanel.Dock="Top">
-              <UniformGrid Columns="4" Margin="0,0,-8,12">
+              <UniformGrid Rows="1" Margin="0,0,-8,12">
                 <Border Style="{StaticResource Stat}"><TextBlock x:Name="TotalStat"/></Border>
                 <Border Style="{StaticResource Stat}"><TextBlock x:Name="ExactStat" Foreground="#A6CFFF"/></Border>
                 <Border Style="{StaticResource Stat}"><TextBlock x:Name="SimilarStat"/></Border>
                 <Border Style="{StaticResource Stat}"><TextBlock x:Name="JunkStat" Foreground="#F9CA7C"/></Border>
+                <Button x:Name="FlagStat" Click="ShowFlags" Visibility="Collapsed" Padding="10,6"
+                        Foreground="#A6CFFF" HorizontalContentAlignment="Left" ToolTip="Show photos flagged by the model"/>
               </UniformGrid>
               <TextBlock x:Name="ResultWarning" Foreground="#F9CA7C" Margin="0,0,0,10" TextWrapping="Wrap"/>
               <DockPanel Margin="0,0,0,10">
@@ -270,7 +285,7 @@
               <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Center" Background="Transparent"/>
               <Border Grid.Column="2" Style="{StaticResource Card}" Margin="0" Padding="14">
                 <Grid x:Name="DetailPanel">
-                  <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                  <Grid.RowDefinitions><RowDefinition Height="2*"/><RowDefinition Height="*" MaxHeight="190"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                   <Grid Background="#0E151F">
                     <local:MediaPreview x:Name="DetailPreview" FilePath="{Binding CurrentPath}" Duration="{Binding File.Dur}" MaxSide="1024" Stretch="Uniform"/>
                     <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9EADC0" Text="Preview unavailable">
@@ -282,18 +297,39 @@
                       </TextBlock.Style>
                     </TextBlock>
                   </Grid>
-                  <ScrollViewer Grid.Row="1" MaxHeight="175" VerticalScrollBarVisibility="Auto" Margin="0,12,0,0">
+                  <ScrollViewer x:Name="DetailScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
                     <StackPanel>
+                      <Border x:Name="FlagPanel" Visibility="Collapsed" Background="#272A30" BorderBrush="#F9CA7C"
+                              BorderThickness="3,0,0,0" CornerRadius="3" Padding="10,7" Margin="0,0,0,8">
+                        <StackPanel>
+                          <DockPanel Margin="0,0,0,4">
+                            <TextBlock Text="Why flagged" FontWeight="SemiBold" Foreground="#F9CA7C" Margin="0,0,12,0"/>
+                            <TextBlock Text="{Binding File.Review.Model}" FontSize="12" ToolTip="{Binding File.Review.Model}"
+                                       Foreground="#B7C9E1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                          </DockPanel>
+                          <TextBlock x:Name="FlagReason" Text="{Binding FlagReason}" TextWrapping="Wrap" Foreground="#F0F4FA"/>
+                        </StackPanel>
+                      </Border>
                       <TextBlock Text="{Binding File.Name}" TextWrapping="Wrap" FontSize="16" FontWeight="SemiBold"/>
                       <TextBlock Text="{Binding File.Dir}" TextWrapping="Wrap" Style="{StaticResource Hint}" Margin="0,5"/>
                       <TextBlock Text="{Binding File.Taken}" Style="{StaticResource Hint}"/>
                       <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" Foreground="#BBD8FF" Margin="0,7,0,0"/>
                     </StackPanel>
                   </ScrollViewer>
-                  <WrapPanel Grid.Row="2" Margin="0,10,0,0">
-                    <Button x:Name="NotJunkButton" Click="ToggleNotJunk" Content="Not junk" Padding="12,7" Visibility="Collapsed"/>
-                    <Button Content="Open file" Click="OpenMedia" Padding="12,7"/>
-                    <Button Content="Show in folder" Click="RevealMedia" Padding="12,7"/>
+                  <WrapPanel Grid.Row="2" Margin="0,4,-6,0">
+                    <WrapPanel.Resources>
+                      <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                        <Setter Property="Padding" Value="10,6"/>
+                        <Setter Property="Margin" Value="0,6,6,0"/>
+                      </Style>
+                    </WrapPanel.Resources>
+                    <Button x:Name="EditButton" Click="EditPhoto" Content="Edit photo" Visibility="Collapsed"
+                            ToolTip="Rotate, crop or adjust the original and save a separate copy."/>
+                    <Button x:Name="ProcessButton" Click="ToggleProcessed" Content="Mark processed" Visibility="Collapsed"/>
+                    <Button x:Name="NotJunkButton" Click="ToggleNotJunk" Content="Not junk" Visibility="Collapsed"/>
+                    <Button x:Name="OpenEditButton" Click="OpenEdit" Content="Open edit" Visibility="Collapsed" ToolTip="{Binding EditedPath}"/>
+                    <Button Content="Open file" Click="OpenMedia"/>
+                    <Button Content="Show in folder" Click="RevealMedia"/>
                   </WrapPanel>
                 </Grid>
               </Border>

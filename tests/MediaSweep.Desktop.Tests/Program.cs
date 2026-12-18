@@ -13,6 +13,7 @@ internal static class Program
         try
         {
             MoveTests.Run(Folder("moves"));
+            PhotoEditTests.Run(Folder("edits"));
             VisionTests.RunAsync().GetAwaiter().GetResult();
             DownloadTests.RunAsync(Folder("downloads")).GetAwaiter().GetResult();
             StorageTests.RunAsync(Folder("storage")).GetAwaiter().GetResult();

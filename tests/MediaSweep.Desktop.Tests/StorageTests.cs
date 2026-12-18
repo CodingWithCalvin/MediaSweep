@@ -75,7 +75,7 @@ internal static class StorageTests
         var review = store.Open(runs[0]);
         Check(review.Selection.SetEquals([0]) && store.Open(runs[1]).Selection.Count == 0 &&
               store.Open(runs[2]).Selection.SetEquals([1]), "Distinguish saved picks, cleared picks and defaults.");
-        Check(review.NotJunk.SetEquals([2]) && !review.ModelFlags.Any() && !review.JunkFiles(50).Any() &&
+        Check(review.WithState(ReviewState.NotJunk).SequenceEqual([2]) && !review.ModelFlags.Any() && !review.JunkFiles(50).Any() &&
               JsonSerializer.Serialize(review.Data) == JsonSerializer.Serialize(report),
             "Apply the file-version correction without changing the original report.");
 
@@ -95,6 +95,52 @@ internal static class StorageTests
             "A restart must not replay stale JSON over updated selections and corrections.");
         Check(legacy.All(entry => File.ReadAllBytes(entry.Key).SequenceEqual(Encoding.UTF8.GetBytes(entry.Value))),
             "Leave legacy files intact for recovery.");
+
+        var editedPath = Path.Combine(library, "Winter - edited.png");
+        reopened.Selection.Add(flagged.Id);
+        again.SaveDecision(history[0], reopened, flagged.Id, ReviewState.Pending, editedPath);
+        Check(reopened.ModelFlags.Any() && reopened.Selection.Contains(flagged.Id),
+            "Saving a copy without processing must leave the review open.");
+        again.SaveDecision(history[0], reopened, flagged.Id, ReviewState.Processed);
+        Check(!reopened.ModelFlags.Any() && !reopened.JunkFiles(35).Any() && reopened.Selection.Count == 0,
+            "Processing a photo clears its flags and pending selection.");
+        again.SetCompleted(history[0], true);
+        var restarted = new ScanStore(root);
+        var completed = restarted.History(out _).First();
+        var processed = restarted.Open(completed).Rows(Category.Processed, "", 50).Single();
+        Check(completed.Completed && completed.Ready && !processed.CanSelect && processed.Processed &&
+              processed.EditedPath == editedPath && processed.FlagReason == flagged.Review!.Reason &&
+              restarted.Open(untouched).Rows(Category.Processed, "", 50).Single().File.Path == flagged.Path,
+            "Completed scans stay accessible. Processed photos keep their reason and copy across scans.");
+        restarted.SetCompleted(completed, false);
+        var restored = restarted.Open(completed);
+        restarted.SaveDecision(completed, restored, flagged.Id, ReviewState.Pending);
+        var pending = restarted.Open(completed).Rows(Category.Model, "", 50).Single();
+        Check(restarted.History(out _).First().Status == "Ready for review" && !pending.Selected &&
+              pending.CanSelect && !pending.Processed && pending.EditedPath == editedPath,
+            "Reopening a scan and a photo preserves the edit and leaves the original unchecked.");
+        CheckVersionOneUpgrade(Path.Combine(work, "version-one"));
+    }
+
+    private static void CheckVersionOneUpgrade(string root)
+    {
+        Directory.CreateDirectory(root);
+        using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root, "mediasweep.db")};Pooling=False"))
+        {
+            db.Open();
+            using var seed = db.CreateCommand();
+            seed.CommandText = """
+                CREATE TABLE not_junk (path_key TEXT NOT NULL, size INTEGER NOT NULL, mtime_ticks INTEGER NOT NULL,
+                    PRIMARY KEY(path_key, size, mtime_ticks)) WITHOUT ROWID;
+                INSERT INTO not_junk VALUES('PHOTO.JPG', 42, 678);
+                PRAGMA user_version = 1;
+                """;
+            seed.ExecuteNonQuery();
+        }
+        using var migrated = new ScanDatabase(root).OpenConnection();
+        using var query = migrated.CreateCommand();
+        query.CommandText = "SELECT state FROM file_decisions WHERE path_key='PHOTO.JPG' AND size=42 AND mtime_ticks=678";
+        Check((string?)query.ExecuteScalar() == "NotJunk", "Retain existing Not junk decisions during schema upgrade.");
     }
 
     private static void Check(bool ok, string message)

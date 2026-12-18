@@ -55,7 +55,7 @@ internal sealed partial class ScanDatabase
         }
     }
 
-    public (ReportDto Data, int[]? Selection, HashSet<int> NotJunk) LoadReview(string runId)
+    public (ReportDto Data, int[]? Selection, Dictionary<int, FileDecision> Decisions) LoadReview(string runId)
     {
         using var db = OpenConnection();
         using var summary = Sql(db, null, """
@@ -75,14 +75,14 @@ internal sealed partial class ScanDatabase
         using var files = Sql(db, null, """
             SELECT f.file_id,f.path,f.size,f.mtime_ticks,f.kind,f.width,f.height,f.taken,f.duration,
                    f.sharpness,f.junk,f.reasons,f.companion,f.live,f.model,f.flagged,f.reason,
-                   s.file_id IS NOT NULL, n.path_key IS NOT NULL
+                   s.file_id IS NOT NULL, d.state, d.edited_path
             FROM report_files f
             LEFT JOIN selections s ON s.run_id=f.run_id AND s.file_id=f.file_id
-            LEFT JOIN not_junk n ON n.path_key=path_key(f.path) AND n.size=f.size AND n.mtime_ticks=f.mtime_ticks
+            LEFT JOIN file_decisions d ON d.path_key=path_key(f.path) AND d.size=f.size AND d.mtime_ticks=f.mtime_ticks
             WHERE f.run_id=$run ORDER BY f.file_id
             """, ("$run", runId));
         using var r = files.ExecuteReader();
-        var notJunk = new HashSet<int>();
+        var decisions = new Dictionary<int, FileDecision>();
         while (r.Read())
         {
             var id = r.GetInt32(0);
@@ -94,9 +94,10 @@ internal sealed partial class ScanDatabase
                 r.IsDBNull(12) ? null : r.GetString(12), r.GetBoolean(13), r.GetInt64(3),
                 r.IsDBNull(14) ? null : new PhotoReview(r.GetString(14), r.GetBoolean(15), r.GetString(16))));
             if (r.GetBoolean(17)) selected?.Add(id);
-            if (r.GetBoolean(18)) notJunk.Add(id);
+            if (!r.IsDBNull(18))
+                decisions.Add(id, new(Enum.Parse<ReviewState>(r.GetString(18)), r.IsDBNull(19) ? null : r.GetString(19)));
         }
-        return (data, selected?.ToArray(), notJunk);
+        return (data, selected?.ToArray(), decisions);
     }
 
     public void SaveSelection(string runId, IEnumerable<int> ids)
@@ -125,15 +126,20 @@ internal sealed partial class ScanDatabase
     }
 
     private const string InsertNotJunk =
-        "INSERT OR IGNORE INTO not_junk(path_key,size,mtime_ticks) VALUES($path,$size,$mtime)";
+        "INSERT OR IGNORE INTO file_decisions(path_key,size,mtime_ticks) VALUES($path,$size,$mtime)";
 
-    public void SetNotJunk(string runId, FileDto file, bool notJunk, IEnumerable<int> selection)
+    public void SaveDecision(string runId, FileDto file, FileDecision decision, IEnumerable<int> selection)
     {
         using var db = OpenConnection();
         using var tx = db.BeginTransaction();
-        using var cmd = Sql(db, tx, notJunk ? InsertNotJunk :
-            "DELETE FROM not_junk WHERE path_key=$path AND size=$size AND mtime_ticks=$mtime",
-            ("$path", file.Path.ToUpperInvariant()), ("$size", file.Size), ("$mtime", file.MTimeTicks));
+        using var cmd = Sql(db, tx, decision == default
+            ? "DELETE FROM file_decisions WHERE path_key=$path AND size=$size AND mtime_ticks=$mtime"
+            : """
+              INSERT INTO file_decisions(path_key,size,mtime_ticks,state,edited_path)
+              VALUES($path,$size,$mtime,$state,$edit)
+              ON CONFLICT(path_key,size,mtime_ticks) DO UPDATE SET state=excluded.state,edited_path=excluded.edited_path
+              """, ("$path", file.Path.ToUpperInvariant()), ("$size", file.Size), ("$mtime", file.MTimeTicks),
+            ("$state", decision.State.ToString()), ("$edit", decision.EditedPath));
         cmd.ExecuteNonQuery();
         SaveSelection(db, tx, runId, selection);
         tx.Commit();

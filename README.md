@@ -17,6 +17,17 @@ To run from this checkout on Windows with the .NET 10 SDK, use `dotnet run --pro
 3. In **Results**, choose a category, search paths, or adjust the junk score. Photos and sampled video frames load on demand. Select a row for a larger preview and use **Open file** to view the original or play a video. Extra exact copies and near-identical re-saves start checked. AI flags and junk scores alone never select a file. Picks are saved across categories and restarts.
 4. In **Move preview**, check the full list, including linked Live Photo clips. Choose a dedicated new, empty, or existing MediaSweep quarantine folder. Confirm **Move to quarantine** to move files. The app checks sizes and modification times, skips changed or missing files, and shows individual failures. It does not overwrite occupied paths.
 5. To restore files, reopen that scan, go to **Move preview**, choose the move by date and select **Undo move**. If the original location is occupied, the file stays in quarantine. Resolve the conflict and retry. Each move also writes a CLI-compatible manifest.
+6. Choose **Mark complete** when you finish a review. The scan stays in history with its reports, selections and undo options. **Reopen scan** returns it to **Ready for review**. Changing this status never moves files.
+
+### Review and edit photos
+
+Select a photo in **Results → AI flags** to read **Why flagged**. The explanation comes from the model used for that scan. New AI reviews ask for visible evidence and a suggested rotation when a photo looks clearly sideways or upside down. Check the preview before acting. Older scans keep the model's original response.
+
+Choose **Edit photo** to rotate in 90° steps, drag a crop, or adjust brightness, contrast and saturation. Drag inside the crop frame to move it. Switch between **Original** and **Edited** to compare, or use **Reset all** to start over.
+
+**Save a copy** defaults to the detected original format when the encoder is available. The editor supports JPEG, PNG, WebP, TIFF, BMP, single-frame GIF and AVIF. For a readable RAW or HEIC photo without a matching encoder, choose another output format. Animated and multi-page inputs cannot be edited. The editor writes the full-resolution crop as an 8-bit sRGB image without the original metadata. It never overwrites a file. JPEG places transparent areas on white.
+
+**Mark original as processed** is checked by default when saving. You can also choose **Mark processed** without editing. This removes the original from active junk and AI flags and pending moves for that file version across scans. Choose **Processed** to find it again, **Open edit** for the latest saved copy, or **Reopen photo** to return the original to review. Saved copies are independent files and may appear in later scans of their folder.
 
 **Correct a junk finding.** In **Results**, select a file under **Likely junk** or **AI flags** and choose **Not junk** below the preview. This clears both flags and excludes the file from pending moves, including duplicate suggestions. The desktop app remembers the decision across scans for the same path, size, and modification time. To reverse it, choose the **Not junk** filter, select the file, and click **Undo not junk**. Undo restores the original findings and leaves the move box unchecked.
 
@@ -24,7 +35,7 @@ To run from this checkout on Windows with the .NET 10 SDK, use `dotnet run --pro
 
 ### Local storage
 
-The Windows app stores settings, scan history, file analysis, AI findings, **Not junk** decisions, selections, and move and undo history in `%LOCALAPPDATA%\MediaSweep\mediasweep.db`. SQLite runs inside the app. You can see the database location in **Settings**.
+The Windows app stores settings, scan history, file analysis, AI findings, review decisions, edited copy paths, selections, and move and undo history in `%LOCALAPPDATA%\MediaSweep\mediasweep.db`. SQLite runs inside the app. You can see the database location in **Settings**.
 
 On first launch, MediaSweep imports the previous JSON files into SQLite. It leaves those files in place for recovery. Later launches use the database. The first launch may take longer for large libraries.
 
@@ -32,7 +43,7 @@ HTML and CSV reports remain in the `runs` folder. Quarantine manifests stay alon
 
 ### Optional local photo review
 
-In **Settings → Local models**, choose an engine and save its settings. The setup and Windows controls follow Mutt Stack’s Scout. MediaSweep uses vision models to check for covered lenses, pocket shots, or accidental framing that ordinary focus and exposure scores can miss.
+In **Settings → Local models**, choose an engine and save its settings. The setup and Windows controls follow Mutt Stack’s Scout. MediaSweep uses vision models to check for covered lenses, pocket shots, accidental framing and incorrect orientation that ordinary focus and exposure scores can miss.
 
 - **Managed llama.cpp** — Choose **llama.cpp** and **Let MediaSweep launch llama-server**. Choose a model storage folder. To prepare the bundled profile, enable model and runtime downloads and experimental models, then click **Download / verify profile and runtime**. This downloads a pinned [SmolVLM 500M model and vision projector](https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/tree/72e986006ef53e37cdd3f6d4241c90b0f01df376) (546 MB) and [llama.cpp b11908](https://github.com/ggml-org/llama.cpp/releases/tag/b11908). MediaSweep verifies sizes and SHA-256 hashes. Downloads at scan time require separate opt-in. The managed server starts for review and stops afterward.
 - **Custom GGUF files** — Select a vision model and its matching `mmproj` file. Prepare the runtime with the runtime-only button. Compatibility depends on the pair. Zero GPU layers selects CPU. Positive values use Vulkan and require a compatible driver. Generation threads, prompt threads, context size, and request timeout are configurable.

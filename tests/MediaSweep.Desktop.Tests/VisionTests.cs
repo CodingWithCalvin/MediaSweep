@@ -31,6 +31,10 @@ internal static class VisionTests
         Check(ollama.Chats == 1, "Photo sent to a cloud model.");
 
         ollama.CloudAlias = false;
+        const string sideways = "The rooftops and treetops point left. Rotate 90° clockwise.";
+        ollama.Answer = JsonSerializer.Serialize(new { flagged = true, reason = sideways });
+        Check(await vision.InspectAsync(model, image, ct) == new VisionFinding(true, sideways),
+            "Preserve the model's visual evidence and suggested direction.");
         ollama.Answer = """{"reason":"Missing the decision."}""";
         await ExpectAsync<JsonException>(() => vision.InspectAsync(model, image, ct));
         ollama.Answer = """{"flagged":true,"reason":""}""";
@@ -62,6 +66,10 @@ internal static class VisionTests
         await using var session = await ManagedVision.StartAsync(existing, progress, ct, server);
         var review = await session.InspectAsync([1, 2, 3], ct);
         Check(server.CheckedHealth && review == new VisionFinding(false, "Intentional close-up."), "Local vision review failed.");
+        const string inverted = "The people stand with their feet above their heads. Rotate 180°.";
+        server.Answer = JsonSerializer.Serialize(new { flagged = true, reason = inverted });
+        Check(await session.InspectAsync([1, 2, 3], ct) == new VisionFinding(true, inverted),
+            "Keep an upside-down finding actionable without changing the result format.");
         server.Finish = "length";
         await ExpectAsync<InvalidDataException>(() => session.InspectAsync([1, 2, 3], ct));
         using var cancel = new CancellationTokenSource();
@@ -69,10 +77,22 @@ internal static class VisionTests
         await ExpectAsync<OperationCanceledException>(() => session.InspectAsync([1], cancel.Token));
     }
 
+    private static void CheckReviewRequest(string? prompt, JsonElement schema)
+    {
+        Check(prompt is VisionFinding.Prompt && prompt.Contains("sideways") && prompt.Contains("upside-down"),
+            "Both backends must ask about the displayed scene's orientation.");
+        var fields = schema.GetProperty("properties");
+        Check(schema.GetProperty("type").GetString() == "object" &&
+              fields.GetProperty("flagged").GetProperty("type").GetString() == "boolean" &&
+              fields.GetProperty("reason").GetProperty("description").GetString()?.Contains("rotation") == true,
+            "Request rotation guidance in the existing reason field.");
+    }
+
     private sealed class FakeLlama : HttpMessageHandler
     {
         public bool CheckedHealth, Vision = true;
         public string Finish = "stop";
+        public string Answer = """{"flagged":false,"reason":"Intentional close-up."}""";
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -89,10 +109,11 @@ internal static class VisionTests
                     var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
                     Check(body.GetProperty("model").GetString() == "sample", "Unexpected existing-server model.");
                     var parts = body.GetProperty("messages")[0].GetProperty("content");
-                    Check(parts[0].GetProperty("text").GetString() == VisionFinding.Prompt, "Missing review prompt.");
                     Check(parts[1].GetProperty("image_url").GetProperty("url").GetString() == "data:image/jpeg;base64,AQID", "Missing inline JPEG.");
-                    Check(body.GetProperty("response_format").GetProperty("json_schema").GetProperty("strict").GetBoolean(), "Missing llama.cpp schema.");
-                    var message = new { content = """{"flagged":false,"reason":"Intentional close-up."}""" };
+                    var format = body.GetProperty("response_format").GetProperty("json_schema");
+                    Check(format.GetProperty("strict").GetBoolean(), "Missing llama.cpp schema.");
+                    CheckReviewRequest(parts[0].GetProperty("text").GetString(), format.GetProperty("schema"));
+                    var message = new { content = Answer };
                     return Json(new { choices = new[] { new { finish_reason = Finish, message } } });
                 default:
                     throw new Exception($"Unexpected endpoint {uri}.");
@@ -154,7 +175,7 @@ internal static class VisionTests
                     ct.ThrowIfCancellationRequested();
                     var message = body.GetProperty("messages")[0];
                     Check(message.GetProperty("images")[0].GetString() == "AQID", "Expected base64-encoded photo.");
-                    Check(body.GetProperty("format").GetProperty("type").GetString() == "object", "Expected structured output.");
+                    CheckReviewRequest(message.GetProperty("content").GetString(), body.GetProperty("format"));
                     return Json(new { done = true, done_reason = "stop", message = new { content = Answer } });
                 default:
                     throw new Exception($"Unexpected endpoint {uri}.");

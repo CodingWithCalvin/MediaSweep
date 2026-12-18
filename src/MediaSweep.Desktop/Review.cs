@@ -3,13 +3,20 @@ using static MediaSweep.ReportWriter;
 
 namespace MediaSweep.Desktop;
 
-internal enum Category { Exact, Photos, Videos, Junk, Model, NotJunk, Errors, All }
+internal enum Category { Exact, Photos, Videos, Junk, Model, NotJunk, Processed, Errors, All }
+internal enum ReviewState { Pending, NotJunk, Processed }
+internal readonly record struct FileDecision(ReviewState State, string? EditedPath = null);
 
 internal sealed record ResultRow(FileDto File, string CurrentPath, string Verdict, string Detail, bool Suggested,
-    bool Selected, bool CanSelect, bool NotJunk)
+    bool Selected, bool CanSelect, bool CanEdit, FileDecision Decision)
 {
     public bool Selected { get; set; } = Selected;
-    public bool CanCorrect => NotJunk || File.Junk >= 0.35 || File.Review?.Flagged == true;
+    public bool NotJunk => Decision.State == ReviewState.NotJunk;
+    public bool Processed => Decision.State == ReviewState.Processed;
+    public bool CanCorrect => !Processed && (NotJunk || File.Junk >= 0.35 || File.Review?.Flagged == true);
+    public bool CanProcess => Processed || (CanEdit && !NotJunk);
+    public string? FlagReason => File.Review is { Flagged: true } finding ? finding.Reason : null;
+    public string? EditedPath => Decision.EditedPath;
     public string Info => string.Join("  ·  ", new[]
     {
         File.W > 0 ? $"{File.W} × {File.H}" : null,
@@ -24,16 +31,16 @@ internal sealed class Review
     public ReportDto Data { get; }
     public List<MoveBatch> Moves { get; }
     public HashSet<int> Selection { get; }
-    public HashSet<int> NotJunk { get; }
+    public Dictionary<int, FileDecision> Decisions { get; }
     private readonly Dictionary<string, FileDto> _byPath;
     private readonly Dictionary<string, string> _moved;
     private readonly Dictionary<string, string> _errors;
 
-    public Review(ReportDto data, List<MoveBatch> moves, int[]? selection, HashSet<int> notJunk)
+    public Review(ReportDto data, List<MoveBatch> moves, int[]? selection, Dictionary<int, FileDecision> decisions)
     {
         Data = data;
         Moves = moves;
-        NotJunk = notJunk;
+        Decisions = decisions;
         _byPath = data.Files.ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
         _errors = data.Errors.ToDictionary(e => e.Path, e => e.Error, StringComparer.OrdinalIgnoreCase);
         _moved = new(StringComparer.OrdinalIgnoreCase);
@@ -47,27 +54,29 @@ internal sealed class Review
     private IEnumerable<GroupDto> Groups => Data.Exact.Concat(Data.Similar).Concat(Data.Videos);
 
     // A Live Photo selection also moves the linked clip. Protect both paths into the move plan.
-    private bool Protected(FileDto file) => NotJunk.Contains(file.Id) ||
-        (file.Companion is { } path && _byPath.TryGetValue(path, out var clip) && NotJunk.Contains(clip.Id));
+    private bool Resolved(int id) => Decisions.GetValueOrDefault(id).State != ReviewState.Pending;
+
+    private bool Protected(FileDto file) => Resolved(file.Id) ||
+        (file.Companion is { } path && _byPath.TryGetValue(path, out var clip) && Resolved(clip.Id));
 
     private bool CanSelect(FileDto file) => !Protected(file) && !_moved.ContainsKey(file.Path) && !_errors.ContainsKey(file.Path);
 
     public IEnumerable<FileDto> JunkFiles(int minScore) => Data.Junk.Select(id => Data.Files[id])
-        .Where(f => !NotJunk.Contains(f.Id) && f.Junk >= minScore / 100d);
+        .Where(f => !Resolved(f.Id) && f.Junk >= minScore / 100d);
 
-    public IEnumerable<FileDto> ModelFlags => Data.Files.Where(f => f.Review?.Flagged == true && !NotJunk.Contains(f.Id));
+    public IEnumerable<FileDto> ModelFlags => Data.Files.Where(f => f.Review?.Flagged == true && !Resolved(f.Id));
+
+    public IEnumerable<int> WithState(ReviewState state) =>
+        Decisions.Where(pair => pair.Value.State == state).Select(pair => pair.Key);
 
     public IEnumerable<int> SelectionWithout(int id) => Selection.Where(i => i != id &&
         !string.Equals(Data.Files[i].Companion, Data.Files[id].Path, StringComparison.OrdinalIgnoreCase));
 
-    public void SetNotJunk(int id, bool notJunk)
+    public void SetDecision(int id, FileDecision decision)
     {
-        if (notJunk)
-        {
-            NotJunk.Add(id);
-            Selection.RemoveWhere(i => Protected(Data.Files[i]));
-        }
-        else NotJunk.Remove(id);
+        if (decision == default) Decisions.Remove(id);
+        else Decisions[id] = decision;
+        if (Resolved(id)) Selection.RemoveWhere(i => Protected(Data.Files[i]));
     }
 
     private bool Suggested(GroupDto group, MemberDto member) =>
@@ -81,25 +90,27 @@ internal sealed class Review
         ResultRow Row(FileDto f, string verdict, bool suggested = false)
         {
             var moved = _moved.TryGetValue(f.Path, out var path);
-            var notJunk = NotJunk.Contains(f.Id);
+            var decision = Decisions.GetValueOrDefault(f.Id);
             var detail = new List<string>();
             if (moved) detail.Add("In quarantine · " + path);
             if (_errors.TryGetValue(f.Path, out var error)) detail.Add(error);
-            if (notJunk)
+            if (decision.State != ReviewState.Pending)
             {
-                detail.Add("Marked as not junk. Undo this choice to allow moves.");
-                if (category == Category.All) verdict = "Not junk";
+                var label = decision.State == ReviewState.Processed ? "Processed" : "Not junk";
+                detail.Add(label + " · Excluded from pending moves.");
+                if (category == Category.All) verdict = label;
             }
             else
             {
                 if (f.Reasons.Count > 0) detail.Add($"Junk score {f.Junk * 100:0} · {string.Join(", ", f.Reasons)}");
-                if (f.Review is { } review) detail.Add($"{review.Model} · {review.Reason}");
+                if (f.Review is { Flagged: false } review) detail.Add($"{review.Model} · {review.Reason}");
                 if (f.Companion is not null) detail.Add(Protected(f)
-                    ? "The linked clip is marked as not junk. Undo that choice to move this pair."
+                    ? "The linked clip is excluded from moves. Undo that choice to move this pair."
                     : "Includes " + Path.GetFileName(f.Companion) + " when moved.");
             }
             return new(f, path ?? f.Path, moved ? "Quarantined" : verdict, string.Join("\n\n", detail),
-                suggested, Selection.Contains(f.Id), CanSelect(f), notJunk);
+                suggested, Selection.Contains(f.Id), CanSelect(f),
+                f.Kind == "image" && !moved && !_errors.ContainsKey(f.Path), decision);
         }
 
         List<GroupDto>? groups = category switch
@@ -128,7 +139,8 @@ internal sealed class Review
         {
             Category.Junk => JunkFiles(minScore),
             Category.Model => ModelFlags,
-            Category.NotJunk => NotJunk.Select(id => Data.Files[id]).OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase),
+            Category.NotJunk or Category.Processed => WithState(category == Category.Processed ? ReviewState.Processed : ReviewState.NotJunk)
+                .Select(id => Data.Files[id]).OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase),
             Category.Errors => Data.Errors.Select(e => _byPath[e.Path]),
             _ => Data.Files.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
         };
@@ -137,6 +149,7 @@ internal sealed class Review
             Category.Junk => $"Score {f.Junk * 100:0}",
             Category.Model => "Model flag",
             Category.NotJunk => "Not junk",
+            Category.Processed => "Processed",
             Category.Errors => "Unreadable",
             _ => _errors.ContainsKey(f.Path) ? "Unreadable" : f.Kind == "video" ? "Video" : "Photo"
         })).ToList();

@@ -72,7 +72,8 @@ public partial class MainWindow : Window
         Header.Visibility = Visible(page != SettingsPage);
         SettingsButton.Style = (Style)FindResource(page == SettingsPage ? "NavActive" : "NavButton");
         if (page == MovesPage) ResetBatches();
-        FooterMode.Text = page == MovesPage ? "QUARANTINE" : page == SettingsPage ? "SETTINGS" : "PREVIEW ONLY";
+        FooterMode.Text = page == MovesPage ? "QUARANTINE" : page == SettingsPage ? "SETTINGS" :
+            page == ResultsPage ? "REVIEW" : "PREVIEW ONLY";
     }
 
     private void SetBusy(bool busy)
@@ -108,7 +109,7 @@ public partial class MainWindow : Window
             (VideoAnalyzer.TryCreate(null) is null ? "Videos · exact matches only" : "Video analysis available") +
             "\n" + (_preferences.ModelName ?? "No model selected");
         ModelHint.Text = _preferences.ModelName is null ? "Choose a local vision model in Settings to use AI review." :
-            $"{_preferences.ModelName} checks for framing and lens obstructions. This can add time.";
+            $"{_preferences.ModelName} checks framing, lens obstructions and orientation. This can add time.";
     }
 
     private void UpdateHeader()
@@ -118,6 +119,10 @@ public partial class MainWindow : Window
         SourceText.Text = _run is null ? "Photos and videos" : string.Join("   ·   ", _run.Roots);
         RunButtons.Visibility = Visible(_run is not null);
         FolderButton.Visibility = ReportButton.Visibility = Visible(_run?.Ready == true);
+        CompleteButton.Visibility = Visible(_run?.Ready == true && _review is not null);
+        CompleteButton.Content = _run?.Completed == true ? "Reopen scan" : "Mark complete";
+        CompleteButton.ToolTip = _run?.Completed == true ? "Return this scan to Ready for review." :
+            "Mark the review complete in history. Files and selections stay as they are.";
         ProgressTab.IsEnabled = _run is not null;
         ResultsTab.IsEnabled = MovesTab.IsEnabled = _review is not null;
         OverviewActivity.Text = _run is null ? "Choose a folder to find duplicates, similar shots and likely junk." :
@@ -140,9 +145,20 @@ public partial class MainWindow : Window
             (_run.Vision ? _run.Warning is null ? "AI review on" : "AI review incomplete" : "AI review off");
     }
 
+    private void ToggleComplete(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _review is null || _run is not { Ready: true } run) return;
+        try { _store.SetCompleted(run, !run.Completed); }
+        catch (Exception ex) { Alert("Could not update the scan status.\n\n" + ex.Message); return; }
+        _updating = true;
+        try { History.Items.Refresh(); }
+        finally { _updating = false; }
+        UpdateHeader();
+    }
+
     private async void OpenRun(object sender, SelectionChangedEventArgs e)
     {
-        if (_busy || History.SelectedItem is not Run run) return;
+        if (_busy || _updating || History.SelectedItem is not Run run) return;
         SetBusy(true);
         try
         {

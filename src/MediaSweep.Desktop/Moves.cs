@@ -144,7 +144,7 @@ public partial class MainWindow
             }
             // Only the journal determines which files moved, including after a partial failure.
             var moves = await Task.Run(() => _store.Moves(run));
-            var refreshed = new Review(_review.Data, moves, _review.Selection.ToArray(), _review.NotJunk);
+            var refreshed = new Review(_review.Data, moves, _review.Selection.ToArray(), _review.Decisions);
             SetReview(refreshed);
             SaveSelection();
             SetBusy(false);

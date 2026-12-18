@@ -42,11 +42,14 @@ public partial class MainWindow
     {
         var data = review.Data;
         int junk = review.JunkFiles((int)Threshold.Value).Count();
+        int flags = review.ModelFlags.Count();
         JunkStat.Text = $"{junk:N0} likely junk";
+        FlagStat.Visibility = Visible(_run?.Vision == true || flags > 0);
+        FlagStat.Content = $"{flags:N0} AI {(flags == 1 ? "flag" : "flags")}  →";
         string[] labels = ["Exact duplicates", "Similar photos", "Similar videos", "Likely junk", "AI flags",
-            "Not junk", "Unreadable", "All files"];
-        int[] counts = [data.Exact.Count, data.Similar.Count, data.Videos.Count, junk, review.ModelFlags.Count(),
-            review.NotJunk.Count, data.Errors.Count, data.Files.Count];
+            "Not junk", "Processed", "Unreadable", "All files"];
+        int[] counts = [data.Exact.Count, data.Similar.Count, data.Videos.Count, junk, flags,
+            review.WithState(ReviewState.NotJunk).Count(), review.WithState(ReviewState.Processed).Count(), data.Errors.Count, data.Files.Count];
         int selected = Filter.SelectedIndex;
         if (selected < 0) selected = Array.FindIndex(counts, n => n > 0);
         _updating = true;
@@ -59,6 +62,13 @@ public partial class MainWindow
     private static string FileCount(int count) => count == 1 ? "1 file" : $"{count:N0} files";
 
     private void ClearSearch(object sender, RoutedEventArgs e) => Search.Clear();
+
+    private void ShowFlags(object sender, RoutedEventArgs e)
+    {
+        Search.Clear();
+        Filter.SelectedIndex = (int)Category.Model;
+    }
+
     private void FilterResults(object sender, RoutedEventArgs e)
     {
         if (_updating || _review is null || Filter.SelectedIndex < 0) return;
@@ -80,7 +90,7 @@ public partial class MainWindow
             GridResults.ScrollIntoView(GridResults.SelectedItem);
         }
         DetailPanel.Visibility = Visible(rows.Count > 0);
-        PickShown.Visibility = Visible(category is not (Category.All or Category.Errors or Category.NotJunk));
+        PickShown.Visibility = Visible(category is not (Category.All or Category.Errors or Category.NotJunk or Category.Processed));
         PickShown.Content = category is Category.Junk or Category.Model ? "Select shown" : "Select suggested";
         PickShown.IsEnabled = rows.Any(r => r.CanSelect && (r.Suggested || category is Category.Junk or Category.Model));
         UpdateCount();
@@ -90,6 +100,15 @@ public partial class MainWindow
     {
         var row = GridResults.SelectedItem as ResultRow;
         DetailPanel.DataContext = row;
+        DetailScroll.ScrollToTop();
+        FlagPanel.Visibility = Visible(row?.FlagReason is not null);
+        EditButton.Visibility = Visible(row?.CanEdit == true);
+        OpenEditButton.Visibility = Visible(row?.EditedPath is not null);
+        ProcessButton.Visibility = Visible(row?.CanProcess == true);
+        ProcessButton.Content = row?.Processed == true ? "Reopen photo" : "Mark processed";
+        ProcessButton.ToolTip = row?.Processed == true
+            ? "Return this photo to review. Any edited copy stays on disk."
+            : "Finish reviewing this original and remove it from flags and pending moves across scans.";
         NotJunkButton.Visibility = Visible(row?.CanCorrect == true);
         NotJunkButton.Content = row?.NotJunk == true ? "Undo not junk" : "Not junk";
         NotJunkButton.ToolTip = row?.NotJunk == true
@@ -100,14 +119,51 @@ public partial class MainWindow
     private void ToggleNotJunk(object sender, RoutedEventArgs e)
     {
         if (_busy || _review is null || _run is null || GridResults.SelectedItem is not ResultRow { CanCorrect: true } row) return;
+        SaveDecision(row, row.NotJunk ? ReviewState.Pending : ReviewState.NotJunk);
+    }
+
+    private void ToggleProcessed(object sender, RoutedEventArgs e)
+    {
+        if (_busy || GridResults.SelectedItem is not ResultRow { CanProcess: true } row) return;
+        SaveDecision(row, row.Processed ? ReviewState.Pending : ReviewState.Processed);
+    }
+
+    private void EditPhoto(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _review is null || _run is null || GridResults.SelectedItem is not ResultRow { CanEdit: true } row) return;
+        var editor = new PhotoEditor(row.File) { Owner = this };
+        if (editor.ShowDialog() != true) return;
+        SaveDecision(row, editor.MarkProcessed ? ReviewState.Processed : row.Decision.State, editor.SavedPath);
+    }
+
+    private void SaveDecision(ResultRow row, ReviewState state, string? editedPath = null)
+    {
+        if (_review is null || _run is null) return;
         int index = GridResults.SelectedIndex;
-        try { _store.SetNotJunk(_run, _review, row.File.Id, !row.NotJunk); }
-        catch (Exception ex) { Alert("Could not save the review decision.\n\n" + ex.Message); return; }
+        try { _store.SaveDecision(_run, _review, row.File.Id, state, editedPath); }
+        catch (Exception ex)
+        {
+            var copy = editedPath is null ? "" : $"The edited copy was saved to {editedPath}.\n\n";
+            Alert(copy + "Could not save the review decision.\n\n" + ex.Message);
+            return;
+        }
         RefreshFilters(_review);
         RefreshRows(index);
-        StatusText.Text = row.NotJunk
-            ? $"Restored the original findings for {row.File.Name}."
-            : $"Marked {row.File.Name} as not junk. To undo, choose Not junk in the findings list.";
+        var saved = editedPath is null ? "" : $"Saved {editedPath}.  ";
+        StatusText.Text = saved + (state switch
+        {
+            ReviewState.Processed => $"Marked {row.File.Name} as processed. Choose Processed to reopen it.",
+            ReviewState.NotJunk => $"Marked {row.File.Name} as not junk. Choose Not junk to undo.",
+            _ when editedPath is null => $"Restored the original findings for {row.File.Name}.",
+            _ => "The original is still pending review."
+        });
+    }
+
+    private void OpenEdit(object sender, RoutedEventArgs e)
+    {
+        if (GridResults.SelectedItem is not ResultRow { EditedPath: { } path }) return;
+        if (!File.Exists(path)) { Alert("The edited copy is no longer at " + path); return; }
+        Launch(path);
     }
 
     private void ToggleFile(object sender, RoutedEventArgs e)

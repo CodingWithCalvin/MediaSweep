@@ -61,7 +61,8 @@ internal static class WorkflowTests
         var pair = review.Rows(Category.Exact, "- Copy", 50);
         Check(pair.Count == 2 && review.SelectedFiles().Single().Path == copy, "Suggest only the extra copy.");
         var flag = review.Rows(Category.Model, "", 50).Single();
-        Check(flag.File.Path == portrait && flag.Detail.Contains(Reason) && !flag.Selected && !flag.Suggested,
+        Check(flag.File.Path == portrait && flag.FlagReason == Reason && flag.CanEdit && flag.CanProcess &&
+              !flag.Selected && !flag.Suggested,
             "Model flags should only provide evidence for review.");
         CheckLinkedClip(review.Data, flag.File);
         review.Selection.Add(pair.Single(row => row.File.Path == original).File.Id);
@@ -96,7 +97,7 @@ internal static class WorkflowTests
         var batch = store.Move(saved, files, destination, plan);
         review = store.Open(saved);
         var moved = review.Rows(Category.Model, "", 50).Single();
-        Check(batch.Errors.Count == 0 && moved.CurrentPath == plan.Single().To && !moved.CanSelect &&
+        Check(batch.Errors.Count == 0 && moved.CurrentPath == plan.Single().To && !moved.CanSelect && !moved.CanEdit &&
               review.Selection.Count == 0 && !File.Exists(portrait) && File.Exists(copy) &&
               File.ReadAllBytes(moved.CurrentPath).SequenceEqual(bytes),
             "Open the quarantined preview from move history without moving the unselected copy.");
@@ -158,7 +159,7 @@ internal static class WorkflowTests
         var review = new Review(pair, [], [photo.Id], []);
         Check(review.SelectedFiles().Count == 2 && review.Rows(Category.Model, "", 50).Single().CanCorrect,
             "An AI-only finding can be corrected even without a junk score.");
-        review.SetNotJunk(clip.Id, true);
+        review.SetDecision(clip.Id, new(ReviewState.NotJunk));
         Check(review.SelectedFiles().Count == 0 && review.Rows(Category.All, "", 50).All(r => !r.CanSelect),
             "A corrected clip must not move indirectly with its Live Photo.");
     }

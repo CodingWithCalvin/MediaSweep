@@ -22,10 +22,15 @@ internal sealed record Preferences
 internal sealed record Run(string Id, string Name, string[] Roots, bool Videos, bool Cloud, bool Vision,
     Preferences Options, DateTimeOffset Started)
 {
+    // WPF tracks selected history items by hash even while a scan's status and warnings change.
+    public bool Equals(Run? other) => other is not null && Id == other.Id;
+    public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Id);
+
     public string Status { get; set; } = "Scanning";
     public List<string> Activity { get; init; } = [];
     public string? Warning { get; set; }
-    [JsonIgnore] public bool Ready => Status == "Ready for review";
+    [JsonIgnore] public bool Completed => Status == "Complete";
+    [JsonIgnore] public bool Ready => Completed || Status == "Ready for review";
     [JsonIgnore] public string Label => Status + (Vision ? Warning is null ? "  ·  AI" : "  ·  AI partial" : "");
     [JsonIgnore] public string Date => Started.ToLocalTime().ToString("MMM d, yyyy · HH:mm:ss");
     [JsonIgnore] public string Library => string.Join(Environment.NewLine, Roots);
@@ -52,14 +57,30 @@ internal sealed partial class ScanStore
 
     public Review Open(Run run)
     {
-        var (data, selection, notJunk) = Database.LoadReview(run.Id);
-        return new Review(data, Moves(run), selection, notJunk);
+        var (data, selection, decisions) = Database.LoadReview(run.Id);
+        return new Review(data, Moves(run), selection, decisions);
     }
 
-    public void SetNotJunk(Run run, Review review, int id, bool notJunk)
+    public void SetCompleted(Run run, bool completed)
     {
-        Database.SetNotJunk(run.Id, review.Data.Files[id], notJunk, review.SelectionWithout(id));
-        review.SetNotJunk(id, notJunk);
+        if (!run.Ready) throw new InvalidOperationException("Only a finished scan can be marked complete.");
+        if (run.Completed == completed) return;
+        var updated = run with { Status = completed ? "Complete" : "Ready for review", Activity = [.. run.Activity] };
+        updated.Log(completed ? "Marked scan complete." : "Reopened scan for review.");
+        Database.SaveRun(updated);
+        run.Status = updated.Status;
+        run.Activity.Add(updated.Activity[^1]);
+    }
+
+    public void SetNotJunk(Run run, Review review, int id, bool notJunk) =>
+        SaveDecision(run, review, id, notJunk ? ReviewState.NotJunk : ReviewState.Pending);
+
+    public void SaveDecision(Run run, Review review, int id, ReviewState state, string? editedPath = null)
+    {
+        var decision = new FileDecision(state, editedPath ?? review.Decisions.GetValueOrDefault(id).EditedPath);
+        Database.SaveDecision(run.Id, review.Data.Files[id], decision,
+            state == ReviewState.Pending ? review.Selection : review.SelectionWithout(id));
+        review.SetDecision(id, decision);
     }
 
     public async Task ScanAsync(Run run, LocalVision vision, Action<ScanProgress> progress, CancellationToken ct,
