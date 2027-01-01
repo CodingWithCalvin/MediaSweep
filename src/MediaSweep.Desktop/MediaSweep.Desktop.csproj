@@ -15,7 +15,7 @@
     <OrientationModel>$(OrientationModelDir)/image-orientation-small.onnx</OrientationModel>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="11.0.1" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" GeneratePathProperty="true" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
     <InternalsVisibleTo Include="MediaSweep.Desktop.Tests" />
